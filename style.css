@@ -397,6 +397,7 @@ h1, h2, h3, p { margin-top: 0; }
 .student-auth-form small { color: #8492a1; font-size: 9px; font-weight: 400; }
 .student-auth-form button { grid-column: 1 / -1; min-height: 39px; }
 .student-auth-form#student-register-form button { grid-column: 1; }
+.student-auth-form .student-auth-link { grid-column: 1 / -1; min-height: 28px; padding: 0; color: var(--blue); border: 0; background: transparent; font-size: 11px; cursor: pointer; }
 .student-account-status { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .student-account-status strong { color: var(--navy); font-size: 12px; overflow-wrap: anywhere; }
 .student-account-status p { margin: 6px 0 0; color: #64758a; font-size: 11px; line-height: 1.6; }

@@ -37,6 +37,8 @@ $env:MABIBLIO_PUBLIC_URL = "https://mabiblio.pythonanywhere.com"
 
 SMTP port defaults to `587`, and STARTTLS is enabled unless `MABIBLIO_SMTP_STARTTLS` is set to `0`. For Gmail, use `smtp.gmail.com`, port `587`, your full Gmail address as the SMTP username, and a Google app password when required; do not use your regular Google account password. `MABIBLIO_FROM_EMAIL` must be that account or an authorized sender alias. Set environment variables in PythonAnywhere's WSGI configuration before importing the Flask app, then reload the web app.
 
+Students who forget their password can use “Mot de passe oublié ?” on the account panel. A verified account receives a one-hour reset link by e-mail; the new password must contain 12 to 128 characters.
+
 Keep SMTP credentials private. A verified student account is required to download any PDF. A contribution counts only after administrator approval. Three unique, approved student PDFs unlock downloads of student-contributed PDFs for 72 hours; each further batch of three approved PDFs queues another 72-hour period. Administrator-published documents are approved immediately and do not require contributions, but still require sign-in to download.
 
 ## One-time student account cleanup

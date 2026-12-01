@@ -124,12 +124,16 @@ async function refreshStudentAccount() {
 
 function setStudentAuthMode(mode) {
   const register = mode === "register";
+  const forgot = mode === "forgot";
+  const reset = mode === "reset";
   document.querySelector("#student-register-form").hidden = !register;
-  document.querySelector("#student-login-form").hidden = register;
+  document.querySelector("#student-login-form").hidden = register || forgot || reset;
+  document.querySelector("#student-forgot-form").hidden = !forgot;
+  document.querySelector("#student-reset-form").hidden = !reset;
   document.querySelector("#student-register-tab").classList.toggle("active", register);
-  document.querySelector("#student-login-tab").classList.toggle("active", !register);
+  document.querySelector("#student-login-tab").classList.toggle("active", !register && !forgot && !reset);
   document.querySelector("#student-register-tab").setAttribute("aria-pressed", String(register));
-  document.querySelector("#student-login-tab").setAttribute("aria-pressed", String(!register));
+  document.querySelector("#student-login-tab").setAttribute("aria-pressed", String(!register && !forgot && !reset));
   showStudentAuthMessage("");
 }
 
@@ -137,9 +141,11 @@ async function submitStudentAuth(event, endpoint) {
   event.preventDefault();
   const form = event.currentTarget;
   const register = endpoint.endsWith("/register");
+  const forgot = endpoint.endsWith("/password/forgot");
+  const reset = endpoint.endsWith("/password/reset");
   const button = form.querySelector("button[type='submit']");
   button.disabled = true;
-  showStudentAuthMessage(register ? "Création du compte…" : "Connexion…");
+  showStudentAuthMessage(register ? "Création du compte…" : forgot ? "Envoi du lien…" : reset ? "Réinitialisation…" : "Connexion…");
   try {
     const values = Object.fromEntries(new FormData(form));
     const result = await apiJson(endpoint, {
@@ -149,6 +155,12 @@ async function submitStudentAuth(event, endpoint) {
     });
     form.reset();
     if (register) {
+      setStudentAuthMode("login");
+      showStudentAuthMessage(result.message);
+    } else if (forgot) {
+      setStudentAuthMode("login");
+      showStudentAuthMessage(result.message);
+    } else if (reset) {
       setStudentAuthMode("login");
       showStudentAuthMessage(result.message);
     } else {
@@ -585,8 +597,27 @@ document.querySelector("#student-login-form").addEventListener("submit", (event)
 document.querySelector("#student-register-form").addEventListener("submit", (event) => {
   submitStudentAuth(event, "/api/student/register");
 });
+document.querySelector("#student-forgot-form").addEventListener("submit", (event) => {
+  submitStudentAuth(event, "/api/student/password/forgot");
+});
+document.querySelector("#student-reset-form").addEventListener("submit", (event) => {
+  submitStudentAuth(event, "/api/student/password/reset");
+});
 document.querySelector("#student-login-tab").addEventListener("click", () => setStudentAuthMode("login"));
 document.querySelector("#student-register-tab").addEventListener("click", () => setStudentAuthMode("register"));
+document.querySelector("#student-forgot-password").addEventListener("click", () => setStudentAuthMode("forgot"));
+document.querySelector("#student-back-to-login").addEventListener("click", () => setStudentAuthMode("login"));
+const passwordResetParams = new URLSearchParams(window.location.search);
+if (passwordResetParams.get("passwordReset") === "1") {
+  const resetToken = passwordResetParams.get("token");
+  if (resetToken) {
+    document.querySelector("#student-reset-form input[name='token']").value = resetToken;
+    setStudentAuthMode("reset");
+  }
+} else if (passwordResetParams.get("passwordReset") === "0") {
+  setStudentAuthMode("login");
+  showStudentAuthMessage("Le lien de réinitialisation est invalide ou expiré.", true);
+}
 headerAccount.addEventListener("click", () => {
   if (!studentAccountView.hidden) return;
   setStudentAuthMode("register");

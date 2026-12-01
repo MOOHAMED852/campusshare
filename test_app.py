@@ -293,6 +293,41 @@ class MaBiblioApiTests(unittest.TestCase):
             )
         self.assertEqual(duplicate_username.status_code, 409)
 
+    def test_password_reset_returns_existing_verified_user_to_login(self):
+        self.create_verified_student()
+        with patch.dict(os.environ, {
+            "MABIBLIO_SMTP_HOST": "smtp.example.test",
+            "MABIBLIO_FROM_EMAIL": "noreply@example.test",
+        }):
+            with patch.object(campus_app, "send_student_password_reset_email") as send_email:
+                response = self.client.post(
+                    "/api/student/password/forgot",
+                    json={"identifier": "student@example.com"},
+                )
+
+        self.assertEqual(response.status_code, 202)
+        send_email.assert_called_once()
+        token = send_email.call_args.args[1]
+        reset = self.client.post(
+            "/api/student/password/reset",
+            json={"token": token, "password": "replacement-password"},
+        )
+        self.assertEqual(reset.status_code, 200)
+        login = self.client.post(
+            "/api/student/session",
+            json={"email": "student@example.com", "password": "replacement-password"},
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertTrue(login.get_json()["authenticated"])
+
+    def test_password_reset_does_not_reveal_unknown_account(self):
+        response = self.client.post(
+            "/api/student/password/forgot",
+            json={"identifier": "missing@example.com"},
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertIn("Si un compte vérifié", response.get_json()["message"])
+
     def test_three_approved_unique_pdfs_unlock_student_downloads(self):
         self.create_verified_student()
         ids = []

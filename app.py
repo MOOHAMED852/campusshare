@@ -44,6 +44,7 @@ MAX_REQUEST_BYTES = 2 * MAX_UPLOAD_BYTES + 1024 * 1024
 REQUIRED_STUDENT_CONTRIBUTIONS = 3
 STUDENT_ACCESS_DURATION = timedelta(days=3)
 EMAIL_VERIFICATION_DURATION = timedelta(hours=24)
+PASSWORD_RESET_DURATION = timedelta(hours=1)
 ALLOWED_PAGES = {
     "index.html",
     "resource.html",
@@ -181,6 +182,8 @@ def initialize_db():
                 email_verified_at TEXT,
                 verification_token_hash TEXT,
                 verification_expires_at TEXT,
+                password_reset_token_hash TEXT,
+                password_reset_expires_at TEXT,
                 created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS official_publishers (
@@ -234,6 +237,10 @@ def initialize_db():
         }
         if "username" not in student_columns:
             connection.execute("ALTER TABLE students ADD COLUMN username TEXT")
+        if "password_reset_token_hash" not in student_columns:
+            connection.execute("ALTER TABLE students ADD COLUMN password_reset_token_hash TEXT")
+        if "password_reset_expires_at" not in student_columns:
+            connection.execute("ALTER TABLE students ADD COLUMN password_reset_expires_at TEXT")
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS students_username_unique ON students (username COLLATE NOCASE) WHERE username IS NOT NULL"
         )
@@ -875,6 +882,119 @@ def verify_student_email():
             (now, token_hash, now),
         )
     return redirect("/?emailVerified=1#upload" if result.rowcount == 1 else "/?emailVerified=0#upload")
+
+
+def send_student_password_reset_email(email, token):
+    host = os.environ.get("MABIBLIO_SMTP_HOST", "").strip()
+    sender = os.environ.get("MABIBLIO_FROM_EMAIL", "").strip()
+    if not host or not sender:
+        raise RuntimeError("La réinitialisation du mot de passe n’est pas configurée sur le serveur.")
+    try:
+        port = int(os.environ.get("MABIBLIO_SMTP_PORT", "587"))
+        message = EmailMessage()
+        message["Subject"] = "Réinitialisez votre mot de passe — MaBiblio"
+        message["From"] = sender
+        message["To"] = email
+        base_url = get_public_base_url()
+        reset_url = f"{base_url}/api/student/password/reset?token={quote(token)}"
+        message.set_content(
+            f"Vous pouvez choisir un nouveau mot de passe en ouvrant ce lien (valable 1 heure) :\n"
+            f"{reset_url}\n\nSi vous n’avez pas demandé cette modification, ignorez cet e-mail.\n"
+        )
+        username = os.environ.get("MABIBLIO_SMTP_USERNAME", "")
+        password = os.environ.get("MABIBLIO_SMTP_PASSWORD", "")
+        if bool(username) != bool(password):
+            raise RuntimeError("Le nom d’utilisateur et le mot de passe SMTP doivent être configurés ensemble.")
+        with smtplib.SMTP(host, port, timeout=15) as smtp:
+            if os.environ.get("MABIBLIO_SMTP_STARTTLS", "1") != "0":
+                smtp.starttls()
+            if username:
+                smtp.login(username, password)
+            smtp.send_message(message)
+    except (OSError, smtplib.SMTPException, ValueError) as error:
+        app.logger.error("Student password reset email failed (%s)", type(error).__name__)
+        raise RuntimeError("Impossible d’envoyer l’e-mail de réinitialisation. Réessayez plus tard.") from error
+
+
+@app.post("/api/student/password/forgot")
+def forgot_student_password():
+    values = request.get_json(silent=True) or request.form
+    identifier = str(values.get("identifier") or values.get("email") or "").strip()
+    generic_message = "Si un compte vérifié correspond, un lien de réinitialisation a été envoyé par e-mail."
+    if not identifier:
+        return api_error("Saisissez votre adresse e-mail ou votre nom d’utilisateur.")
+    normalized_identifier = identifier.lower()
+    with connect_db() as connection:
+        student = connection.execute(
+            """
+            SELECT id,email,email_verified_at FROM students
+            WHERE (email = ? OR username = ? COLLATE NOCASE) AND email_verified_at IS NOT NULL
+            """,
+            (normalized_identifier, identifier),
+        ).fetchone()
+    if student:
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expires_at = (datetime.now(timezone.utc) + PASSWORD_RESET_DURATION).isoformat()
+        with connect_db() as connection:
+            connection.execute(
+                """
+                UPDATE students
+                SET password_reset_token_hash = ?, password_reset_expires_at = ?
+                WHERE id = ?
+                """,
+                (token_hash, expires_at, student["id"]),
+            )
+        try:
+            send_student_password_reset_email(student["email"], token)
+        except RuntimeError:
+            app.logger.error("Password reset email delivery failed for student ID %s", student["id"])
+    return jsonify({"message": generic_message}), 202
+
+
+@app.get("/api/student/password/reset")
+def password_reset_link():
+    token = request.args.get("token", "")
+    if not token:
+        return redirect("/?passwordReset=0#upload")
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    with connect_db() as connection:
+        student = connection.execute(
+            """
+            SELECT id FROM students
+            WHERE password_reset_token_hash = ? AND password_reset_expires_at > ?
+            """,
+            (token_hash, now),
+        ).fetchone()
+    if student:
+        return redirect(f"/?passwordReset=1&token={quote(token, safe='')}#upload")
+    return redirect("/?passwordReset=0#upload")
+
+
+@app.post("/api/student/password/reset")
+def reset_student_password():
+    values = request.get_json(silent=True) or request.form
+    token = str(values.get("token", ""))
+    password = str(values.get("password", ""))
+    if len(password) < 12 or len(password) > 128:
+        return api_error("Le mot de passe doit contenir entre 12 et 128 caractères.")
+    if not token:
+        return api_error("Le lien de réinitialisation est invalide ou expiré.", 400)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    with connect_db() as connection:
+        result = connection.execute(
+            """
+            UPDATE students
+            SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL
+            WHERE password_reset_token_hash = ? AND password_reset_expires_at > ?
+            """,
+            (generate_password_hash(password), token_hash, now),
+        )
+    if result.rowcount != 1:
+        return api_error("Le lien de réinitialisation est invalide ou expiré.", 400)
+    return jsonify({"message": "Votre mot de passe a été réinitialisé. Vous pouvez maintenant vous connecter."})
 
 
 @app.get("/api/student/account")

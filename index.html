@@ -157,6 +157,17 @@
                 <label>E-mail ou nom d’utilisateur<input name="identifier" type="text" autocomplete="username" maxlength="254" required></label>
                 <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
                 <button class="button button-primary" type="submit">Connexion</button>
+                <button class="student-auth-link" id="student-forgot-password" type="button">Mot de passe oublié ?</button>
+              </form>
+              <form class="student-auth-form" id="student-forgot-form" hidden>
+                <label>E-mail ou nom d’utilisateur<input name="identifier" type="text" autocomplete="username" maxlength="254" required></label>
+                <button class="button button-primary" type="submit">Recevoir le lien de réinitialisation</button>
+                <button class="student-auth-link" id="student-back-to-login" type="button">Retour à la connexion</button>
+              </form>
+              <form class="student-auth-form" id="student-reset-form" hidden>
+                <input name="token" type="hidden">
+                <label>Nouveau mot de passe<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>12 caractères minimum.</small></label>
+                <button class="button button-primary" type="submit">Réinitialiser le mot de passe</button>
               </form>
               <form class="student-auth-form" id="student-register-form" hidden>
                 <label>Nom d’utilisateur<input name="username" type="text" autocomplete="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" required><small>3 à 32 lettres, chiffres, points, tirets ou soulignés.</small></label>
