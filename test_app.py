@@ -412,6 +412,9 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual({row["title"] for row in rows}, {"notes", "diagram"})
         self.assertEqual({row["major"] for row in rows}, {"Computer Science", "Software Engineering"})
         self.assertEqual({row["file_type"] for row in rows}, {"PDF", "PNG"})
+        public_resources = self.client.get("/api/resources?limit=100").get_json()
+        self.assertEqual(public_resources["total"], 4)
+        self.assertEqual(len(public_resources["resources"]), 4)
 
     def test_admin_published_pdfs_are_immediately_public_and_ungated(self):
         self.create_verified_student()
