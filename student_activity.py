@@ -149,7 +149,11 @@ def create_student_activity_blueprint(connect_db, require_admin_response, studen
                            SELECT COUNT(*) FROM student_activity_events
                            WHERE student_id = students.id
                              AND event_type IN ('download', 'correction_download')
-                       ) AS download_count
+                       ) AS download_count,
+                       EXISTS (
+                           SELECT 1 FROM official_publishers
+                           WHERE official_publishers.student_id = students.id
+                       ) AS is_publisher
                 FROM students
                 ORDER BY students.created_at DESC, students.id DESC
                 """
@@ -167,6 +171,7 @@ def create_student_activity_blueprint(connect_db, require_admin_response, studen
                     "lastSignInAt": row["last_sign_in_at"],
                     "activeSeconds": row["active_seconds"],
                     "downloadCount": row["download_count"],
+                    "publisher": bool(row["is_publisher"]),
                     "online": _is_online(row["last_seen_at"], row["last_event_type"], now),
                 }
                 for row in rows

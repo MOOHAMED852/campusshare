@@ -200,9 +200,13 @@ function documentCard(resource) {
   const correctionLink = resource.hasCorrection && !locked && !requiresSignIn
     ? `<a class="resource-correction" href="${escapeHtml(resource.correctionDownloadUrl)}" download>Correction</a>`
     : "";
+  const fileType = String(resource.fileType || "PDF").toUpperCase();
+  const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
   const cover = locked
-    ? `<div class="resource-cover resource-locked-cover"><div><strong>PDF verrouillé</strong><span>3 PDF approuvés requis</span></div></div>`
-    : `<div class="resource-cover"><iframe class="resource-preview-frame" src="${preview}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`;
+    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>3 PDF approuvés requis</span></div></div>`
+    : isImage
+      ? `<div class="resource-cover"><img class="resource-preview-image" src="${preview}" alt="Aperçu de ${title}" loading="lazy"><span class="file-type">${fileType}</span></div>`
+      : `<div class="resource-cover"><iframe class="resource-preview-frame" src="${preview}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`;
   const downloadAction = requiresSignIn
     ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
     : locked

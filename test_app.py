@@ -373,6 +373,46 @@ class MaBiblioApiTests(unittest.TestCase):
             datetime.now(timezone.utc) + timedelta(days=2, hours=23),
         )
 
+    def test_admin_bulk_uploads_pdfs_and_images_across_selected_majors(self):
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO majors (academic_level, name) VALUES (?, ?)",
+                ("Licence", "Software Engineering"),
+            )
+
+        response = self.admin_client.post(
+            "/api/admin/resources",
+            data={
+                "bulk": "1",
+                "title": "",
+                "academicLevel": "Licence",
+                "majors": ["Computer Science", "Software Engineering"],
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Digital Documents",
+                "documentType": "Course",
+                "files": [
+                    (io.BytesIO(self.make_pdf()), "notes.pdf"),
+                    (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"image-data"), "diagram.png"),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.get_json()
+        self.assertEqual(payload["count"], 4)
+        self.assertEqual(len(payload["resourceIds"]), 4)
+
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT title, major, file_type, file_mime FROM resources ORDER BY id"
+            ).fetchall()
+        self.assertEqual({row["title"] for row in rows}, {"notes", "diagram"})
+        self.assertEqual({row["major"] for row in rows}, {"Computer Science", "Software Engineering"})
+        self.assertEqual({row["file_type"] for row in rows}, {"PDF", "PNG"})
+
     def test_admin_published_pdfs_are_immediately_public_and_ungated(self):
         self.create_verified_student()
         response = self.admin_client.post(
@@ -485,6 +525,7 @@ class MaBiblioApiTests(unittest.TestCase):
             ("POST", "/api/admin/resources"),
             ("GET", "/api/admin/students"),
             ("GET", "/api/admin/students/1/activity"),
+            ("PUT", "/api/admin/students/1/publisher-role"),
             ("GET", "/api/admin/resources/1/preview"),
             ("GET", "/api/admin/resources/1/correction/preview"),
             ("POST", "/api/admin/resources/1/review"),
@@ -514,6 +555,76 @@ class MaBiblioApiTests(unittest.TestCase):
         )
         self.assertEqual(invalid.status_code, 400)
         self.assertEqual(self.client.get("/api/resources").get_json()["total"], 0)
+
+    def test_publisher_can_only_publish_official_documents(self):
+        publisher_id = self.create_verified_student(email="publisher@example.com")
+        now = datetime.now(timezone.utc).isoformat()
+        with campus_app.connect_db() as connection:
+            unverified_cursor = connection.execute(
+                """
+                INSERT INTO students (email, password_hash, created_at)
+                VALUES (?, ?, ?)
+                """,
+                ("unverified-publisher@example.com", generate_password_hash("secure-student-password"), now),
+            )
+            unverified_id = unverified_cursor.lastrowid
+        self.assertEqual(
+            self.admin_client.put(
+                f"/api/admin/students/{unverified_id}/publisher-role",
+                json={"enabled": True},
+            ).status_code,
+            400,
+        )
+        grant = self.admin_client.put(
+            f"/api/admin/students/{publisher_id}/publisher-role",
+            json={"enabled": True},
+        )
+        self.assertEqual(grant.status_code, 200)
+
+        publisher_login = self.client.post(
+            "/api/student/session",
+            json={"email": "publisher@example.com", "password": "secure-student-password"},
+        )
+        self.assertEqual(publisher_login.status_code, 200)
+        role = self.client.get("/api/admin/session").get_json()
+        self.assertEqual(role["role"], "publisher")
+
+        upload = self.client.post(
+            "/api/admin/resources",
+            data={
+                "title": "Publisher document",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(self.make_pdf()), "publisher-notes.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload.status_code, 201)
+        self.assertEqual(self.client.get("/api/admin/resources").status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/students").status_code, 401)
+        self.assertEqual(
+            self.client.put(
+                f"/api/admin/students/{publisher_id}/publisher-role",
+                json={"enabled": False},
+            ).status_code,
+            401,
+        )
+
+        revoke = self.admin_client.put(
+            f"/api/admin/students/{publisher_id}/publisher-role",
+            json={"enabled": False},
+        )
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(self.client.get("/api/admin/session").get_json()["role"], None)
+        self.assertEqual(
+            self.client.post("/api/admin/resources").status_code,
+            401,
+        )
 
     def test_administration_roles_are_server_side_and_contact_email_does_not_grant_admin(self):
         with patch.dict(os.environ, {"MABIBLIO_CONTACT_EMAIL": "contact@example.com"}):

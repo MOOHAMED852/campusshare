@@ -19,6 +19,8 @@ Open `http://127.0.0.1:8000`. Keep the server running while using the site. Sign
 
 The admin dashboard also lists student accounts, verified-email status, recent sign-ins, PDF download events, approximate active time, and an online indicator based on activity in the last two minutes. Active time is estimated from visible-site heartbeats, not exact attention tracking. Activity events are automatically deleted after 180 days. Passwords and IP addresses are not included in the activity dashboard.
 
+The configured administrator can grant a verified student the limited “responsable” role from the student list. Responsible users can publish official documents but cannot manage accounts or roles, review/delete resources, or change majors and academic years. They sign in with their normal student account and reopen `/admin.html` after the role is granted. The administrator can remove this access from the same student list.
+
 To enable student accounts, set SMTP delivery settings before starting the server. Email verification links are required before students can sign in or contribute:
 
 ```powershell

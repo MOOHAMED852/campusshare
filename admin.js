@@ -6,16 +6,22 @@ const pageTitle = document.querySelector("#admin-page-title");
 const resourcesPanel = document.querySelector("#admin-resources");
 const studentsPanel = document.querySelector("#admin-students");
 const studentActivityPanel = document.querySelector("#admin-student-activity");
+const managementTools = document.querySelector("#admin-management-tools");
+const uploadSection = document.querySelector("#admin-upload-section");
+const resourcesSection = document.querySelector("#admin-resources-section");
+const studentsSection = document.querySelector("#admin-students-section");
 const errorPanel = document.querySelector("#admin-error");
 const statusMessage = document.querySelector("#admin-status");
 const adminUploadForm = document.querySelector("#admin-upload-form");
 const adminUploadLevel = document.querySelector("#admin-upload-level");
-const adminUploadMajor = document.querySelector("#admin-upload-major");
+const adminUploadMajorOptions = document.querySelector("#admin-upload-major-options");
 const adminUploadCategory = document.querySelector("#admin-upload-category");
 const adminUploadYear = document.querySelector("#admin-upload-year");
 const adminUploadSemester = document.querySelector("#admin-upload-semester");
 const adminUploadType = document.querySelector("#admin-upload-type");
 const adminUploadExamType = document.querySelector("#admin-upload-exam-type");
+let activeRole = null;
+let administratorStudentId = null;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -44,18 +50,22 @@ function setOptions(select, placeholder, values) {
 }
 
 async function updateAdminUploadMajors() {
-  adminUploadMajor.disabled = true;
-  setOptions(adminUploadMajor, "Chargement des filières…", []);
+  adminUploadMajorOptions.replaceChildren();
   if (!adminUploadLevel.value) {
-    adminUploadMajor.replaceChildren(new Option("Sélectionnez d’abord un niveau", ""));
+    adminUploadMajorOptions.innerHTML = '<p class="admin-major-placeholder">Sélectionnez d’abord un niveau académique.</p>';
     return;
   }
   const result = await adminRequest(`/api/majors?level=${encodeURIComponent(adminUploadLevel.value)}`);
-  setOptions(
-    adminUploadMajor,
-    result.majors.length ? "Sélectionnez une filière" : "Aucune filière disponible",
-    result.majors.map((major) => major.name),
-  );
+  if (!result.majors.length) {
+    adminUploadMajorOptions.innerHTML = '<p class="admin-major-placeholder">Aucune filière disponible.</p>';
+    return;
+  }
+  adminUploadMajorOptions.innerHTML = result.majors.map((major) => `
+    <label class="admin-major-option">
+      <input type="checkbox" name="majors" value="${escapeHtml(major.name)}">
+      <span>${escapeHtml(major.name)}</span>
+    </label>
+  `).join("");
 }
 
 function updateAdminUploadCategoryFields() {
@@ -79,7 +89,7 @@ async function initializeAdminUploadOptions() {
     adminRequest("/api/academic-years"),
   ]);
   setOptions(adminUploadLevel, "Sélectionnez un niveau académique", levelResult.levels);
-  setOptions(adminUploadMajor, "Sélectionnez d’abord un niveau", []);
+  adminUploadMajorOptions.innerHTML = '<p class="admin-major-placeholder">Sélectionnez d’abord un niveau académique.</p>';
   setOptions(adminUploadYear, "Sélectionnez une année académique", yearResult.academicYears);
   setOptions(adminUploadSemester, "Sélectionnez un semestre", Array.from({ length: 10 }, (_, index) => `S${index + 1}`));
   updateAdminUploadCategoryFields();
@@ -119,9 +129,14 @@ function renderAdminResource(resource) {
     : "";
   const correctionStatus = resource.hasCorrection ? "<span class=\"admin-correction-status\">Correction jointe</span>" : "";
   const submitter = resource.submittedBy ? `<small>Soumis par ${escapeHtml(resource.submittedBy)}</small>` : "";
+  const fileType = String(resource.fileType || "PDF").toUpperCase();
+  const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
+  const preview = isImage
+    ? `<img src="${escapeHtml(resource.previewUrl)}" alt="Aperçu administrateur : ${escapeHtml(resource.title)}">`
+    : `<iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe>`;
   return `<article class="admin-resource">
     <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${correctionStatus}</div>
-    <div class="admin-resource-preview"><iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe></div>
+    <div class="admin-resource-preview">${preview}</div>
     <div class="admin-resource-actions">${reviewButtons}${correctionForm}<button class="button button-delete" type="button" data-action="delete" data-id="${resource.id}">Supprimer</button></div>
   </article>`;
 }
@@ -156,9 +171,13 @@ function renderAdminStudent(student) {
     ? '<span class="admin-presence is-online">En ligne</span>'
     : '<span class="admin-presence">Hors ligne</span>';
   const verification = student.emailVerified ? "E-mail vérifié" : "E-mail non vérifié";
+  const publisherControl = student.id === administratorStudentId
+    ? "Administrateur principal"
+    : `<button class="button button-secondary" type="button" data-action="toggle-publisher" data-student-id="${escapeHtml(student.id)}" data-enabled="${student.publisher ? "false" : "true"}">${student.publisher ? "Retirer l’accès responsable" : "Donner l’accès responsable"}</button>`;
   return `<tr>
     <td><strong>${escapeHtml(student.username || "—")}</strong><small>${escapeHtml(student.email)}</small></td>
     <td>${presence}<small>${escapeHtml(verification)}</small></td>
+    <td>${student.id === administratorStudentId ? publisherControl : `${student.publisher ? "Responsable" : "Étudiant"} ${publisherControl}`}</td>
     <td>${escapeHtml(formatAdminDate(student.lastSignInAt))}</td>
     <td>${escapeHtml(formatAdminDate(student.lastSeenAt))}</td>
     <td>${escapeHtml(formatActiveTime(student.activeSeconds))}</td>
@@ -172,7 +191,7 @@ async function loadStudents() {
     const result = await adminRequest("/api/admin/students");
     studentsPanel.innerHTML = result.students.length
       ? `<div class="admin-students-table-wrap"><table class="admin-students-table">
-          <thead><tr><th>Compte</th><th>Statut</th><th>Dernière connexion</th><th>Dernière activité</th><th>Temps actif estimé</th><th>Téléchargements (180 j.)</th><th></th></tr></thead>
+          <thead><tr><th>Compte</th><th>Statut</th><th>Accès documents officiels</th><th>Dernière connexion</th><th>Dernière activité</th><th>Temps actif estimé</th><th>Téléchargements (180 j.)</th><th></th></tr></thead>
           <tbody>${result.students.map(renderAdminStudent).join("")}</tbody>
         </table></div>`
       : '<p class="empty-state">Aucun compte étudiant.</p>';
@@ -213,13 +232,21 @@ async function loadStudentActivity(studentId) {
   }
 }
 
-async function unlockDashboard() {
+async function unlockDashboard(role) {
   await initializeAdminUploadOptions();
   publicInformation.hidden = true;
   dashboard.hidden = false;
-  pageTitle.textContent = "Gestion des documents";
+  activeRole = role;
+  const isAdministrator = role === "administrator";
+  pageTitle.textContent = isAdministrator ? "Gestion des documents" : "Dépôt des documents administratifs";
+  managementTools.hidden = !isAdministrator;
+  resourcesSection.hidden = !isAdministrator;
+  studentsSection.hidden = !isAdministrator;
+  uploadSection.hidden = false;
   errorPanel.hidden = true;
-  await Promise.all([loadResources(), loadStudents()]);
+  if (isAdministrator) {
+    await Promise.all([loadResources(), loadStudents()]);
+  }
 }
 
 document.querySelector("#admin-logout").addEventListener("click", async () => {
@@ -238,6 +265,18 @@ document.querySelector("#admin-refresh-students").addEventListener("click", load
 studentsPanel.addEventListener("click", (event) => {
   const button = event.target.closest("[data-action='view-student']");
   if (button) loadStudentActivity(button.dataset.studentId);
+  const publisherButton = event.target.closest("[data-action='toggle-publisher']");
+  if (publisherButton) {
+    adminRequest(`/api/admin/students/${encodeURIComponent(publisherButton.dataset.studentId)}/publisher-role`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled: publisherButton.dataset.enabled === "true" }),
+    }).then(() => {
+      statusMessage.textContent = publisherButton.dataset.enabled === "true"
+        ? "Accès responsable accordé. L’utilisateur devra se reconnecter pour ouvrir le dépôt."
+        : "Accès responsable retiré.";
+      return loadStudents();
+    }).catch((error) => showError(error.message));
+  }
 });
 studentActivityPanel.addEventListener("click", (event) => {
   if (event.target.closest("#admin-close-student-activity")) {
@@ -254,19 +293,31 @@ adminUploadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = adminUploadForm.querySelector("button[type='submit']");
   const status = document.querySelector("#admin-upload-status");
+  const selectedMajors = adminUploadForm.querySelectorAll('input[name="majors"]:checked');
+  const files = adminUploadForm.querySelector('input[name="files"]').files;
+  if (!selectedMajors.length) {
+    showError("Sélectionnez au moins une filière.");
+    return;
+  }
+  if (!files.length) {
+    showError("Sélectionnez au moins un document.");
+    return;
+  }
   button.disabled = true;
-  status.textContent = "Publication du PDF…";
+  status.textContent = `Publication de ${files.length} document(s)…`;
   try {
     const result = await adminRequest("/api/admin/resources", {
       method: "POST",
       body: new FormData(adminUploadForm),
     });
-    status.textContent = `Document publié immédiatement (PDF de ${result.pageCount} page(s)).`;
+    status.textContent = `${result.count} document(s) publié(s) immédiatement.`;
     adminUploadForm.reset();
     await updateAdminUploadMajors();
     updateAdminUploadCategoryFields();
-    document.querySelector("#admin-status-filter").value = "approved";
-    await loadResources();
+    if (activeRole === "administrator") {
+      document.querySelector("#admin-status-filter").value = "approved";
+      await loadResources();
+    }
   } catch (error) {
     status.textContent = "";
     showError(error.message);
@@ -368,8 +419,9 @@ async function refreshAdminAuthorization() {
   if (!dashboard.hidden) lockDashboard();
   try {
     const status = await adminRequest("/api/admin/session", { cache: "no-store" });
-    if (status.authenticated && status.role === "administrator") {
-      await unlockDashboard();
+    if (status.authenticated && ["administrator", "publisher"].includes(status.role)) {
+      administratorStudentId = status.role === "administrator" ? status.studentId : null;
+      await unlockDashboard(status.role);
     }
   } catch (error) {
     lockDashboard();

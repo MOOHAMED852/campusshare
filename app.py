@@ -58,10 +58,10 @@ ALLOWED_PAGES = {
 }
 
 app = Flask(__name__, static_folder=None)
-app.secret_key = os.environ.get("MABIBLIO_SESSION_SECRET") or os.environ.get("MABIBLIO_SESSION_SECRET") or secrets.token_hex(32)
+app.secret_key = os.environ.get("MABIBLIO_SESSION_SECRET") or secrets.token_hex(32)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
-app.config["SESSION_COOKIE_SECURE"] = os.environ.get("MABIBLIO_HTTPS") == "1" or os.environ.get("MABIBLIO_HTTPS") == "1"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("MABIBLIO_HTTPS") == "1"
 app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 INSTANCE_DIR.mkdir(exist_ok=True)
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -129,12 +129,14 @@ def backfill_matching_pdf_hashes(connection, file_size):
 def backfill_matching_pdf_page_counts(connection, normalized_filename):
     rows = connection.execute(
         """
-        SELECT id, file_path FROM resources
+        SELECT id, file_path, file_type FROM resources
         WHERE file_name_normalized = ? AND page_count IS NULL
         """,
         (normalized_filename,),
     ).fetchall()
     for row in rows:
+        if row["file_type"] != "PDF":
+            continue
         path = UPLOAD_DIR / row["file_path"]
         if not path.is_file():
             raise FileNotFoundError(f"Le PDF référencé par la ressource {row['id']} est introuvable : {path}")
@@ -180,6 +182,11 @@ def initialize_db():
                 verification_token_hash TEXT,
                 verification_expires_at TEXT,
                 created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS official_publishers (
+                student_id INTEGER PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+                granted_by INTEGER NOT NULL REFERENCES students(id),
+                granted_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS student_access_grants (
                 id INTEGER PRIMARY KEY,
@@ -245,6 +252,8 @@ def initialize_db():
             "file_name_normalized": "TEXT",
             "page_count": "INTEGER",
             "file_size": "INTEGER",
+            "file_type": "TEXT NOT NULL DEFAULT 'PDF'",
+            "file_mime": "TEXT NOT NULL DEFAULT 'application/pdf'",
         }
         for column, definition in resource_migrations.items():
             if column not in resource_columns:
@@ -267,7 +276,6 @@ def initialize_db():
             ("Tronc Commun", "Génie Électrique et Systèmes Embarqués"),
             ("Tronc Commun", "Génie Mécanique et Systèmes Industriels"),
             ("Tronc Commun", "Génie Biologie"),
-            ("Tronc Commun", "Analyse"),
             ("Licence", "Génie Informatique"),
             ("Licence", "Génie Civil"),
             ("Licence", "Génie Digital & Intelligence Artificielle"),
@@ -309,6 +317,10 @@ def initialize_db():
         connection.execute(
             "DELETE FROM majors WHERE academic_level = ? AND name = ?",
             ("Licence", "Sciences Économiques"),
+        )
+        connection.execute(
+            "DELETE FROM majors WHERE academic_level = ? AND name = ?",
+            ("Tronc Commun", "Analyse"),
         )
         connection.execute(
             "DELETE FROM majors WHERE academic_level = ? AND name IN (?, ?)",
@@ -355,6 +367,33 @@ def require_admin_response():
         return api_error("L’accès administrateur n’est pas configuré. Définissez MABIBLIO_ADMIN_EMAIL avant de démarrer le serveur.", 503)
     if not require_admin():
         return api_error("Connectez-vous avec le compte administrateur vérifié.", 401)
+    return None
+
+
+def require_publisher():
+    if require_admin():
+        return True
+    if session.get("admin_role") != "publisher":
+        return False
+    student_id = student_session_id()
+    if student_id is None:
+        return False
+    with connect_db() as connection:
+        publisher = connection.execute(
+            """
+            SELECT 1
+            FROM official_publishers
+            JOIN students ON students.id = official_publishers.student_id
+            WHERE official_publishers.student_id = ? AND students.email_verified_at IS NOT NULL
+            """,
+            (student_id,),
+        ).fetchone()
+    return publisher is not None
+
+
+def require_publisher_response():
+    if not require_publisher():
+        return api_error("Connectez-vous avec un compte responsable autorisé.", 401)
     return None
 
 
@@ -546,6 +585,8 @@ def normalize_category(value):
 
 
 def serialize_resource(row, include_status=False):
+    file_type = row["file_type"] if "file_type" in row.keys() else "PDF"
+    preview_type = "pdf" if file_type == "PDF" else "image"
     result = {
         "id": row["id"],
         "title": row["title"],
@@ -557,8 +598,8 @@ def serialize_resource(row, include_status=False):
         "module": row["module"],
         "documentType": row["document_type"],
         "examType": row["exam_type"],
-        "fileType": "PDF",
-        "previewType": "pdf",
+        "fileType": file_type,
+        "previewType": preview_type,
         "previewUrl": f"/api/resources/{row['id']}/preview",
         "downloadUrl": f"/api/resources/{row['id']}/download",
         "viewerCount": row["viewer_count"],
@@ -606,10 +647,44 @@ def store_pdf(upload, prefix):
     return relative_path, original_name, digest, page_count
 
 
+def store_document(upload, prefix):
+    if not upload or not upload.filename:
+        raise ValueError("Sélectionnez au moins un document.")
+    original_name = secure_filename(upload.filename)
+    suffix = Path(original_name).suffix.lower()
+    data = upload.stream.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError("Chaque document doit faire 20 Mo ou moins.")
+
+    if suffix == ".pdf":
+        if not data.startswith(b"%PDF-"):
+            raise ValueError("Le fichier téléversé n’est pas un PDF valide.")
+        digest, page_count = inspect_pdf(data)
+        file_type = "PDF"
+        mime_type = "application/pdf"
+    elif suffix in (".png", ".jpg", ".jpeg"):
+        if suffix == ".png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Le fichier téléversé n’est pas une image PNG valide.")
+        if suffix in (".jpg", ".jpeg") and not data.startswith(b"\xff\xd8\xff"):
+            raise ValueError("Le fichier téléversé n’est pas une image JPG valide.")
+        digest = hashlib.sha256(data).hexdigest()
+        page_count = None
+        file_type = "PNG" if suffix == ".png" else "JPG"
+        mime_type = "image/png" if suffix == ".png" else "image/jpeg"
+    else:
+        raise ValueError("Seuls les fichiers PDF, PNG et JPG sont autorisés.")
+
+    relative_path = f"{uuid.uuid4().hex}-{prefix}{suffix}"
+    destination = UPLOAD_DIR / relative_path
+    with destination.open("wb") as target:
+        target.write(data)
+    return relative_path, original_name, digest, page_count, file_type, mime_type
+
+
 def validate_resource_form(form):
     title = form.get("title", "").strip()
     level = form.get("academicLevel", "").strip()
-    major = form.get("major", "").strip()
+    major = form.get("major", "").strip() or next(iter(form.getlist("majors")), "").strip()
     category = normalize_category(form.get("category"))
     year = form.get("academicYear", "").strip()
     semester = form.get("semester", "").strip()
@@ -617,7 +692,9 @@ def validate_resource_form(form):
     document_type = form.get("documentType", "").strip()
     exam_type = form.get("examType", "").strip() or None
 
-    if not title or len(title) > 180:
+    if not title and form.get("bulk") == "1":
+        title = ""
+    elif not title or len(title) > 180:
         raise ValueError("Saisissez un titre de document (180 caractères maximum).")
     if level not in LEVELS:
         raise ValueError("Sélectionnez un niveau académique valide.")
@@ -834,6 +911,14 @@ def create_student_session():
     admin_email = os.environ.get("MABIBLIO_ADMIN_EMAIL", "").strip().lower()
     if admin_email and student["email"].strip().lower() == admin_email:
         session["admin_role"] = "administrator"
+    else:
+        with connect_db() as connection:
+            publisher = connection.execute(
+                "SELECT 1 FROM official_publishers WHERE student_id = ?",
+                (student["id"],),
+            ).fetchone()
+        if publisher:
+            session["admin_role"] = "publisher"
     with connect_db() as connection:
         record_student_activity(connection, student["id"], "sign_in")
     return jsonify(student_account_status(student["id"]))
@@ -1112,7 +1197,8 @@ def send_resource_file(resource_id, field, filename_field, as_attachment):
                 "correction_download" if field == "correction_path" else "download",
                 row["title"],
             )
-    return send_file(path, mimetype="application/pdf", as_attachment=as_attachment, download_name=row[filename_field])
+    mime_type = row["file_mime"] if field == "file_path" and "file_mime" in row.keys() else "application/pdf"
+    return send_file(path, mimetype=mime_type, as_attachment=as_attachment, download_name=row[filename_field])
 
 
 @app.get("/api/resources/<int:resource_id>/preview")
@@ -1137,7 +1223,7 @@ def download_correction(resource_id):
 
 @app.errorhandler(413)
 def request_too_large(_error):
-    return api_error("La requête est trop volumineuse. Chaque PDF doit faire 20 Mo ou moins.", 413)
+    return api_error("La requête est trop volumineuse. Chaque document doit faire 20 Mo ou moins.", 413)
 
 
 @app.get("/api/admin/resources")
@@ -1170,66 +1256,172 @@ def admin_list_resources():
 
 @app.post("/api/admin/resources")
 def admin_upload_resource():
-    error = require_admin_response()
+    error = require_publisher_response()
     if error:
         return error
-    file_path = correction_path = None
+    stored_paths = []
     try:
-        values = validate_resource_form(request.form)
+        selected_majors = list(dict.fromkeys(
+            major.strip()
+            for major in request.form.getlist("majors")
+            if major.strip()
+        ))
+        if not selected_majors:
+            selected_majors = [request.form.get("major", "").strip()]
+        selected_majors = [major for major in selected_majors if major]
+        if not selected_majors:
+            return api_error("Sélectionnez au moins une filière.")
+
         correction_file = request.files.get("correction")
+        uploads = request.files.getlist("files")
+        if not uploads:
+            single_file = request.files.get("file")
+            uploads = [single_file] if single_file and single_file.filename else []
+        if not uploads:
+            return api_error("Sélectionnez au moins un fichier PDF, PNG ou JPG.")
+
+        form = request.form.copy()
+        form["bulk"] = "1"
+        form["major"] = selected_majors[0]
+        values = validate_resource_form(form)
+
         if correction_file and correction_file.filename and values["category"] != "Exams":
             return api_error("Une correction PDF supplémentaire n’est acceptée que pour les examens.")
-        file_path, file_name, file_sha256, page_count = store_pdf(request.files.get("file"), "document")
-        file_size = (UPLOAD_DIR / file_path).stat().st_size
         correction_name = None
+        correction_path = None
         if correction_file and correction_file.filename:
             correction_path, correction_name, _, _ = store_pdf(correction_file, "correction")
+            stored_paths.append(correction_path)
+
+        created_resource_ids = []
         created_at = datetime.now(timezone.utc).isoformat()
-        try:
-            with connect_db() as connection:
-                cursor = connection.execute(
+        with connect_db() as connection:
+            for upload in uploads:
+                file_path, file_name, file_sha256, page_count, file_type, file_mime = store_document(upload, "document")
+                stored_paths.append(file_path)
+                file_size = (UPLOAD_DIR / file_path).stat().st_size
+                base_title = values["title"].strip() or Path(file_name).stem
+                duplicate = connection.execute(
                     """
-                    INSERT INTO resources (
-                        title, academic_level, major, category, academic_year, semester,
-                        module, document_type, exam_type, file_path, file_name,
-                        correction_path, correction_name, file_sha256, file_name_normalized,
-                        page_count, file_size, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+                    SELECT id FROM resources
+                    WHERE file_sha256 = ? OR (file_name_normalized = ? AND page_count = ?)
+                    LIMIT 1
                     """,
                     (
-                        values["title"], values["academic_level"], values["major"], values["category"],
-                        values["academic_year"], values["semester"], values["module"],
-                        values["document_type"], values["exam_type"], file_path, file_name,
-                        correction_path, correction_name, file_sha256,
-                        normalized_pdf_filename(file_name), page_count, file_size, created_at,
+                        file_sha256,
+                        normalized_pdf_filename(file_name),
+                        page_count,
                     ),
-                )
-                resource_id = cursor.lastrowid
-        except Exception:
-            if file_path:
-                (UPLOAD_DIR / file_path).unlink(missing_ok=True)
-            if correction_path:
-                (UPLOAD_DIR / correction_path).unlink(missing_ok=True)
-            raise
+                ).fetchone()
+                if duplicate:
+                    raise ValueError(
+                        f"{file_name} existe déjà sur le site. "
+                        "Le contenu doit être unique, ou avoir un autre nom et/ou format."
+                    )
+                for major in selected_majors:
+                    known_major = connection.execute(
+                        "SELECT 1 FROM majors WHERE academic_level = ? AND name = ?",
+                        (values["academic_level"], major),
+                    ).fetchone()
+                    if not known_major:
+                        raise ValueError("Sélectionnez uniquement des filières configurées pour ce niveau.")
+                    cursor = connection.execute(
+                        """
+                        INSERT INTO resources (
+                            title, academic_level, major, category, academic_year, semester,
+                            module, document_type, exam_type, file_path, file_name,
+                            correction_path, correction_name, file_sha256, file_name_normalized,
+                            page_count, file_size, file_type, file_mime, status, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+                        """,
+                        (
+                            base_title,
+                            values["academic_level"],
+                            major,
+                            values["category"],
+                            values["academic_year"],
+                            values["semester"],
+                            values["module"],
+                            values["document_type"],
+                            values["exam_type"],
+                            file_path,
+                            file_name,
+                            correction_path,
+                            correction_name,
+                            file_sha256,
+                            normalized_pdf_filename(file_name),
+                            page_count,
+                            file_size,
+                            file_type,
+                            file_mime,
+                            created_at,
+                        ),
+                    )
+                    created_resource_ids.append(cursor.lastrowid)
         return jsonify({
-            "id": resource_id,
+            "id": created_resource_ids[0] if len(created_resource_ids) == 1 else created_resource_ids,
+            "resourceIds": created_resource_ids,
+            "count": len(created_resource_ids),
             "status": "approved",
-            "message": "Document publié directement sur le site.",
-            "pageCount": page_count,
+            "message": f"{len(created_resource_ids)} document(s) publié(s) directement sur le site.",
         }), 201
-    except ValueError as validation_error:
-        if file_path:
-            (UPLOAD_DIR / file_path).unlink(missing_ok=True)
-        if correction_path:
-            (UPLOAD_DIR / correction_path).unlink(missing_ok=True)
+    except (ValueError, sqlite3.IntegrityError) as validation_error:
+        for relative_path in stored_paths:
+            (UPLOAD_DIR / relative_path).unlink(missing_ok=True)
+        if isinstance(validation_error, sqlite3.IntegrityError):
+            return api_error("Un document existe déjà ou les données sont invalides.", 409)
         return api_error(str(validation_error))
 
 
 @app.get("/api/admin/session")
 def get_admin_session():
     if require_admin():
-        return jsonify({"authenticated": True, "role": "administrator"})
+        return jsonify({
+            "authenticated": True,
+            "role": "administrator",
+            "studentId": student_session_id(),
+        })
+    if require_publisher():
+        return jsonify({"authenticated": True, "role": "publisher"})
     return jsonify({"authenticated": False, "role": None})
+
+
+@app.put("/api/admin/students/<int:student_id>/publisher-role")
+def set_publisher_role(student_id):
+    error = require_admin_response()
+    if error:
+        return error
+    enabled = (request.get_json(silent=True) or {}).get("enabled")
+    if not isinstance(enabled, bool):
+        return api_error("La valeur enabled doit être vraie ou fausse.")
+
+    admin_id = student_session_id()
+    admin_email = os.environ.get("MABIBLIO_ADMIN_EMAIL", "").strip().lower()
+    with connect_db() as connection:
+        student = connection.execute(
+            "SELECT email, email_verified_at FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        if not student:
+            return api_error("Ce compte étudiant est introuvable.", 404)
+        if student["email"].strip().lower() == admin_email:
+            return api_error("Le compte administrateur principal ne peut pas être modifié ici.")
+        if enabled and not student["email_verified_at"]:
+            return api_error("Seuls les comptes étudiants vérifiés peuvent devenir responsables.")
+        if enabled:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO official_publishers (student_id, granted_by, granted_at)
+                VALUES (?, ?, ?)
+                """,
+                (student_id, admin_id, datetime.now(timezone.utc).isoformat()),
+            )
+        else:
+            connection.execute(
+                "DELETE FROM official_publishers WHERE student_id = ?",
+                (student_id,),
+            )
+    return jsonify({"studentId": student_id, "publisher": enabled})
 
 
 @app.get("/api/admin/public-info")
@@ -1263,7 +1455,8 @@ def send_admin_file(resource_id, field, filename_field):
     path = UPLOAD_DIR / row[field]
     if not path.is_file():
         abort(404)
-    return send_file(path, mimetype="application/pdf", download_name=row[filename_field])
+    mime_type = row["file_mime"] if field == "file_path" and "file_mime" in row.keys() else "application/pdf"
+    return send_file(path, mimetype=mime_type, download_name=row[filename_field])
 
 
 @app.get("/api/admin/resources/<int:resource_id>/preview")
