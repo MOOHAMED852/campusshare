@@ -28,7 +28,7 @@ from student_activity import (
 ROOT = Path(__file__).resolve().parent
 INSTANCE_DIR = ROOT / "instance"
 UPLOAD_DIR = INSTANCE_DIR / "uploads"
-DATABASE_PATH = INSTANCE_DIR / "mabiblio.sqlite3"
+DATABASE_PATH = INSTANCE_DIR / "mabibliotheque.sqlite"
 LEVELS = ("Tronc Commun", "Licence", "Master", "Cycle Ingénieur")
 CATEGORIES = ("Exams", "Courses", "TD & TP", "Others")
 SEMESTERS = tuple(f"S{number}" for number in range(1, 11))

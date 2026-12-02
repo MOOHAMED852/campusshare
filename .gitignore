@@ -19,3 +19,7 @@ Desktop.ini
 # General temporary files
 *.tmp
 *.temp
+instance/*.sqlite3*
+instance/uploads/
+
+instance/
