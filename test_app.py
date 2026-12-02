@@ -563,7 +563,7 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(len(grants), 1)
         self.assertEqual(grants[0]["source_resource_id"], payload["id"])
 
-    def test_admin_can_edit_only_pending_student_submission_metadata(self):
+    def test_admin_can_edit_pending_and_approved_student_submission_metadata(self):
         student_id = self.create_verified_student()
         with campus_app.connect_db() as connection:
             connection.execute(
@@ -632,6 +632,40 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(grant["source_resource_id"], rows[0]["id"])
 
         self.assertEqual(self.approve(rows[0]["id"]).status_code, 200)
+        approved_edit = self.admin_client.put(
+            f"/api/admin/resources/{rows[0]['id']}/metadata",
+            json={
+                "title": "Corrected after approval",
+                "academicLevel": "Licence",
+                "majors": ["Software Engineering", "Data Science"],
+                "category": "Others",
+                "academicYear": "2025–2026",
+                "semester": "S2",
+                "module": "New module",
+                "documentType": "Other",
+            },
+        )
+        self.assertEqual(approved_edit.status_code, 200)
+        public = self.client.get(
+            "/api/resources?studentContributions=1&category=Others&limit=100"
+        ).get_json()
+        self.assertEqual(public["total"], 1)
+        self.assertEqual(public["resources"][0]["title"], "Corrected after approval")
+        with campus_app.connect_db() as connection:
+            statuses = connection.execute(
+                "SELECT DISTINCT status FROM resources WHERE upload_group_id = "
+                "(SELECT upload_group_id FROM resources WHERE id = ?)",
+                (rows[0]["id"],),
+            ).fetchall()
+        self.assertEqual({row["status"] for row in statuses}, {"approved"})
+
+        self.assertEqual(
+            self.admin_client.post(
+                f"/api/admin/resources/{rows[0]['id']}/review",
+                json={"status": "rejected"},
+            ).status_code,
+            200,
+        )
         self.assertEqual(
             self.admin_client.put(
                 f"/api/admin/resources/{rows[0]['id']}/metadata",

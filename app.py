@@ -1553,7 +1553,7 @@ def admin_list_resources():
 
 
 @app.put("/api/admin/resources/<int:resource_id>/metadata")
-def update_pending_submission_metadata(resource_id):
+def update_student_submission_metadata(resource_id):
     error = require_admin_response()
     if error:
         return error
@@ -1592,8 +1592,8 @@ def update_pending_submission_metadata(resource_id):
             return api_error("Ressource introuvable.", 404)
         if not resource["owner_id"]:
             return api_error("Seules les soumissions étudiantes peuvent être modifiées.", 403)
-        if resource["status"] != "pending":
-            return api_error("Les informations ne peuvent être modifiées que lorsque la soumission est en attente.", 409)
+        if resource["status"] not in ("pending", "approved"):
+            return api_error("Les informations ne peuvent être modifiées que pour une soumission en attente ou approuvée.", 409)
 
         for major in selected_majors:
             known_major = connection.execute(

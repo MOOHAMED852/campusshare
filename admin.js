@@ -129,7 +129,7 @@ function renderAdminResource(resource) {
     : "";
   const correctionStatus = resource.hasCorrection ? "<span class=\"admin-correction-status\">Correction jointe</span>" : "";
   const submitter = resource.submittedBy ? `<small>Soumis par ${escapeHtml(resource.submittedBy)}</small>` : "";
-  const metadataEditor = resource.status === "pending" && resource.submittedBy
+  const metadataEditor = ["pending", "approved"].includes(resource.status) && resource.submittedBy
     ? `<button class="button button-secondary" type="button" data-action="edit-metadata" data-id="${resource.id}">Modifier les informations</button>
       <form class="admin-metadata-form" data-id="${resource.id}" hidden>
         <label>Titre<input name="title" maxlength="180" value="${escapeHtml(resource.title)}" required></label>
