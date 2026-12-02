@@ -485,6 +485,170 @@ class MaBiblioApiTests(unittest.TestCase):
         account = self.client.get("/api/student/account").get_json()
         self.assertTrue(account["canDownloadStudentContributions"])
 
+    def test_student_multimajor_submission_is_moderated_as_one_listing(self):
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "INSERT INTO majors (academic_level, name) VALUES (?, ?)",
+                ("Licence", "Software Engineering"),
+            )
+        self.create_verified_student()
+        document_data = self.make_pdf()
+        upload = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Shared course",
+                "academicLevel": "Licence",
+                "majors": ["Computer Science", "Software Engineering"],
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(document_data), "shared-course.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload.status_code, 201)
+        payload = upload.get_json()
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["placementCount"], 2)
+
+        pending = self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]
+        self.assertEqual(len(pending), 2)
+        self.assertEqual(set(pending[0]["majors"]), {"Computer Science", "Software Engineering"})
+        self.assertEqual(self.approve(payload["resourceIds"][1]).status_code, 200)
+
+        public = self.client.get("/api/resources?category=Courses&limit=100").get_json()
+        self.assertEqual(public["total"], 1)
+        self.assertEqual(len(public["resources"]), 1)
+        for major in ("Computer Science", "Software Engineering"):
+            listing = self.client.get(
+                f"/api/resources?category=Courses&major={major.replace(' ', '%20')}&limit=100"
+            ).get_json()
+            self.assertEqual(listing["total"], 1)
+
+        second = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Repeated submission",
+                "academicLevel": "Licence",
+                "majors": ["Computer Science"],
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(document_data), "same-bytes.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(
+            self.admin_client.post(
+                f"/api/admin/resources/{second.get_json()['id']}/review",
+                json={"status": "rejected"},
+            ).status_code,
+            200,
+        )
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT status, file_path, upload_group_id FROM resources ORDER BY id"
+            ).fetchall()
+            grants = connection.execute(
+                "SELECT source_resource_id FROM student_access_grants WHERE grant_type = 'submission'"
+            ).fetchall()
+        self.assertEqual({row["status"] for row in rows[:2]}, {"approved"})
+        self.assertEqual(rows[0]["file_path"], rows[2]["file_path"])
+        self.assertNotEqual(rows[0]["upload_group_id"], rows[2]["upload_group_id"])
+        self.assertEqual(len(grants), 1)
+        self.assertEqual(grants[0]["source_resource_id"], payload["id"])
+
+    def test_admin_can_edit_only_pending_student_submission_metadata(self):
+        student_id = self.create_verified_student()
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "INSERT INTO majors (academic_level, name) VALUES (?, ?)",
+                ("Licence", "Software Engineering"),
+            )
+            connection.execute(
+                "INSERT INTO majors (academic_level, name) VALUES (?, ?)",
+                ("Licence", "Data Science"),
+            )
+        upload = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Original title",
+                "academicLevel": "Licence",
+                "majors": ["Computer Science", "Software Engineering"],
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(self.make_pdf()), "original.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(upload.status_code, 201)
+        group_ids = upload.get_json()["resourceIds"]
+        with campus_app.connect_db() as connection:
+            original_path = connection.execute(
+                "SELECT file_path FROM resources WHERE id = ?",
+                (group_ids[0],),
+            ).fetchone()["file_path"]
+
+        updated = self.admin_client.put(
+            f"/api/admin/resources/{group_ids[0]}/metadata",
+            json={
+                "title": "Corrected title",
+                "academicLevel": "Licence",
+                "majors": ["Software Engineering", "Data Science"],
+                "category": "Others",
+                "academicYear": "2025–2026",
+                "semester": "S2",
+                "module": "New module",
+                "documentType": "Other",
+                "examType": "",
+            },
+        )
+        self.assertEqual(updated.status_code, 200)
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT id, title, major, category, semester, module, file_path FROM resources"
+            ).fetchall()
+            grant = connection.execute(
+                "SELECT source_resource_id FROM student_access_grants WHERE student_id = ? AND grant_type = 'submission'",
+                (student_id,),
+            ).fetchone()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["title"], "Corrected title")
+        self.assertEqual(rows[0]["major"], "Software Engineering")
+        self.assertEqual({row["major"] for row in rows}, {"Software Engineering", "Data Science"})
+        self.assertEqual(rows[0]["category"], "Others")
+        self.assertEqual(rows[0]["semester"], "S2")
+        self.assertEqual(rows[0]["module"], "New module")
+        self.assertEqual(rows[0]["file_path"], original_path)
+        self.assertTrue(all(row["file_path"] == original_path for row in rows))
+        self.assertEqual(grant["source_resource_id"], rows[0]["id"])
+
+        self.assertEqual(self.approve(rows[0]["id"]).status_code, 200)
+        self.assertEqual(
+            self.admin_client.put(
+                f"/api/admin/resources/{rows[0]['id']}/metadata",
+                json={
+                    "title": "Too late",
+                    "academicLevel": "Licence",
+                    "majors": ["Software Engineering"],
+                    "category": "Others",
+                    "academicYear": "2025–2026",
+                    "semester": "S2",
+                    "module": "New module",
+                    "documentType": "Other",
+                },
+            ).status_code,
+            409,
+        )
+
     def test_student_upload_accepts_encrypted_pdf_for_admin_review(self):
         self.create_verified_student()
         upload = self.upload_course(
@@ -525,6 +689,64 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(preview.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(preview.data, document_data)
         preview.close()
+
+    def test_student_module_selection_is_limited_to_existing_modules_per_major(self):
+        official = self.admin_client.post(
+            "/api/admin/resources",
+            data={
+                "title": "Existing module resource",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(self.make_pdf()), "existing-module.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(official.status_code, 201)
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "INSERT INTO majors (academic_level, name) VALUES (?, ?)",
+                ("Licence", "Software Engineering"),
+            )
+        self.create_verified_student()
+
+        invalid_module = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Unknown module",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Not an existing module",
+                "documentType": "Course",
+                "file": (io.BytesIO(self.make_pdf(width=80)), "unknown-module.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(invalid_module.status_code, 400)
+
+        first_module = self.client.post(
+            "/api/resources",
+            data={
+                "title": "First module",
+                "academicLevel": "Licence",
+                "major": "Software Engineering",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "First module in this major",
+                "documentType": "Course",
+                "file": (io.BytesIO(self.make_pdf(width=81)), "first-module.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(first_module.status_code, 201)
 
     def test_student_categories_keep_their_sections_and_others_go_to_student_documents(self):
         self.create_verified_student()
@@ -569,7 +791,7 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(student_others["resources"][0]["id"], pending_id)
         self.assertTrue(student_others["resources"][0]["studentContribution"])
 
-    def test_duplicate_student_upload_is_based_on_exact_file_content(self):
+    def test_repeated_student_uploads_keep_separate_submissions_and_reuse_file_storage(self):
         self.create_verified_student()
         original_data = self.make_pdf(width=72)
         first = self.upload_course(filename="same-name.pdf", pdf_data=original_data)
@@ -581,8 +803,16 @@ class MaBiblioApiTests(unittest.TestCase):
         )
         self.assertEqual(same_name_different_content.status_code, 201)
         exact_duplicate = self.upload_course(filename="renamed-copy.pdf", pdf_data=original_data)
-        self.assertEqual(exact_duplicate.status_code, 409)
-        self.assertEqual(len(self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]), 2)
+        self.assertEqual(exact_duplicate.status_code, 201)
+        self.assertEqual(len(self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]), 3)
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT file_path, upload_group_id FROM resources ORDER BY id"
+            ).fetchall()
+        self.assertEqual(rows[0]["file_path"], rows[2]["file_path"])
+        self.assertNotEqual(rows[0]["upload_group_id"], rows[2]["upload_group_id"])
+        self.assertEqual(len({row["file_path"] for row in rows}), 2)
+        self.assertEqual(len(list(campus_app.UPLOAD_DIR.iterdir())), 2)
 
     def test_expired_access_can_be_renewed_with_three_new_approved_pdfs(self):
         student_id = self.create_verified_student()
@@ -647,6 +877,13 @@ class MaBiblioApiTests(unittest.TestCase):
             {resource["id"] for resource in published["resources"]},
             set(published_ids),
         )
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT file_path, upload_group_id FROM resources ORDER BY file_path, upload_group_id"
+            ).fetchall()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len({row["file_path"] for row in rows}), 2)
+        self.assertEqual(len(list(campus_app.UPLOAD_DIR.iterdir())), 2)
 
     def test_admin_bulk_uploads_pdfs_and_images_across_selected_majors(self):
         with campus_app.connect_db() as connection:
@@ -860,6 +1097,7 @@ class MaBiblioApiTests(unittest.TestCase):
             ("GET", "/api/admin/resources/1/preview"),
             ("GET", "/api/admin/resources/1/correction/preview"),
             ("POST", "/api/admin/resources/1/review"),
+            ("PUT", "/api/admin/resources/1/metadata"),
             ("POST", "/api/admin/resources/1/correction"),
             ("DELETE", "/api/admin/resources/1"),
             ("POST", "/api/admin/majors"),

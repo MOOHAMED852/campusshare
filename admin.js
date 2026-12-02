@@ -129,6 +129,33 @@ function renderAdminResource(resource) {
     : "";
   const correctionStatus = resource.hasCorrection ? "<span class=\"admin-correction-status\">Correction jointe</span>" : "";
   const submitter = resource.submittedBy ? `<small>Soumis par ${escapeHtml(resource.submittedBy)}</small>` : "";
+  const metadataEditor = resource.status === "pending" && resource.submittedBy
+    ? `<button class="button button-secondary" type="button" data-action="edit-metadata" data-id="${resource.id}">Modifier les informations</button>
+      <form class="admin-metadata-form" data-id="${resource.id}" hidden>
+        <label>Titre<input name="title" maxlength="180" value="${escapeHtml(resource.title)}" required></label>
+        <label>Niveau académique<select name="academicLevel" required>${levels.map((level) => `<option value="${escapeHtml(level)}" ${level === resource.academicLevel ? "selected" : ""}>${escapeHtml(level)}</option>`).join("")}</select></label>
+        <fieldset><legend>Filières</legend><div class="admin-metadata-major-options">${(resource.majors || [resource.major]).map((major) => `
+          <label class="admin-metadata-major-option"><input type="checkbox" name="majors" value="${escapeHtml(major)}" checked><span>${escapeHtml(major)}</span></label>
+        `).join("")}</div></fieldset>
+        <label>Catégorie<select name="category" required>
+          <option value="Exams" ${resource.category === "Exams" ? "selected" : ""}>Examens</option>
+          <option value="Courses" ${resource.category === "Courses" ? "selected" : ""}>Cours</option>
+          <option value="TD &amp; TP" ${resource.category === "TD & TP" ? "selected" : ""}>TD &amp; TP</option>
+          <option value="Others" ${resource.category === "Others" ? "selected" : ""}>Autres</option>
+        </select></label>
+        <label>Année académique<input name="academicYear" value="${escapeHtml(resource.academicYear)}" pattern="\\d{4}[–-]\\d{4}" required></label>
+        <label>Semestre<select name="semester" required>${Array.from({ length: 10 }, (_, index) => `S${index + 1}`).map((semester) => `<option value="${semester}" ${semester === resource.semester ? "selected" : ""}>${semester}</option>`).join("")}</select></label>
+        <label>Module<input name="module" maxlength="120" value="${escapeHtml(resource.module)}" required></label>
+        <label>Type de document<select name="documentType" required>${({
+          Exams: ["Exam"],
+          Courses: ["Course"],
+          "TD & TP": ["TD", "TP", "Correction"],
+          Others: ["Other"],
+        }[resource.category] || []).map((type) => `<option value="${escapeHtml(type)}" ${type === resource.documentType ? "selected" : ""}>${escapeHtml(type)}</option>`).join("")}</select></label>
+        <label class="admin-metadata-exam-wrap">Type d’examen<select name="examType"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session" ${resource.examType === "Normal Session" ? "selected" : ""}>Session normale</option><option value="Rattrapage" ${resource.examType === "Rattrapage" ? "selected" : ""}>Rattrapage</option></select></label>
+        <div class="admin-metadata-actions"><button class="button button-primary" type="submit">Enregistrer les modifications</button></div>
+      </form>`
+    : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
   const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
   const isPdf = fileType === "PDF";
@@ -140,8 +167,42 @@ function renderAdminResource(resource) {
   return `<article class="admin-resource">
     <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${correctionStatus}</div>
     <div class="admin-resource-preview">${preview}</div>
-    <div class="admin-resource-actions">${reviewButtons}${correctionForm}<button class="button button-delete" type="button" data-action="delete" data-id="${resource.id}">Supprimer</button></div>
+    <div class="admin-resource-actions">${reviewButtons}${metadataEditor}${correctionForm}<button class="button button-delete" type="button" data-action="delete" data-id="${resource.id}">Supprimer</button></div>
   </article>`;
+}
+
+async function updateMetadataMajorOptions(form) {
+  const options = form.querySelector(".admin-metadata-major-options");
+  const selected = new Set([...options.querySelectorAll('input[name="majors"]:checked')].map((input) => input.value));
+  const level = form.elements.academicLevel.value;
+  const result = await adminRequest(`/api/majors?level=${encodeURIComponent(level)}`);
+  options.innerHTML = result.majors.length
+    ? result.majors.map((major) => `
+        <label class="admin-metadata-major-option">
+          <input type="checkbox" name="majors" value="${escapeHtml(major.name)}" ${selected.has(major.name) ? "checked" : ""}>
+          <span>${escapeHtml(major.name)}</span>
+        </label>
+      `).join("")
+    : "<p>Aucune filière disponible pour ce niveau.</p>";
+}
+
+function updateMetadataDocumentTypes(form) {
+  const types = {
+    Exams: ["Exam"],
+    Courses: ["Course"],
+    "TD & TP": ["TD", "TP", "Correction"],
+    Others: ["Other"],
+  }[form.elements.category.value] || [];
+  const select = form.elements.documentType;
+  const previous = select.value;
+  setOptions(select, "Sélectionnez un type de document", types);
+  if (types.includes(previous)) select.value = previous;
+  const isExam = form.elements.category.value === "Exams";
+  const examWrap = form.querySelector(".admin-metadata-exam-wrap");
+  examWrap.hidden = !isExam;
+  form.elements.examType.required = isExam;
+  form.elements.examType.disabled = !isExam;
+  if (!isExam) form.elements.examType.value = "";
 }
 
 async function loadResources() {
@@ -365,6 +426,19 @@ resourcesPanel.addEventListener("click", async (event) => {
   if (!button) return;
   const resourceId = button.dataset.id;
   const action = button.dataset.action;
+  if (action === "edit-metadata") {
+    const form = button.closest(".admin-resource").querySelector(".admin-metadata-form");
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      try {
+        await updateMetadataMajorOptions(form);
+        updateMetadataDocumentTypes(form);
+      } catch (error) {
+        showError(error.message);
+      }
+    }
+    return;
+  }
   if (action === "delete" && !window.confirm("Supprimer définitivement ce document et sa correction ?")) return;
   try {
     if (action === "approve" || action === "reject") {
@@ -384,6 +458,29 @@ resourcesPanel.addEventListener("click", async (event) => {
 });
 
 resourcesPanel.addEventListener("submit", async (event) => {
+  const metadataForm = event.target.closest(".admin-metadata-form");
+  if (metadataForm) {
+    event.preventDefault();
+    const button = metadataForm.querySelector("button[type='submit']");
+    const payload = Object.fromEntries(new FormData(metadataForm));
+    payload.majors = [...metadataForm.querySelectorAll('input[name="majors"]:checked')]
+      .map((input) => input.value);
+    button.disabled = true;
+    try {
+      await adminRequest(`/api/admin/resources/${metadataForm.dataset.id}/metadata`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      statusMessage.textContent = "Les informations de la soumission ont été mises à jour.";
+      await loadResources();
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+
   const form = event.target.closest(".admin-correction-form");
   if (!form) return;
   event.preventDefault();
@@ -394,6 +491,17 @@ resourcesPanel.addEventListener("submit", async (event) => {
     });
     statusMessage.textContent = "Correction PDF enregistrée.";
     await loadResources();
+  } catch (error) {
+    showError(error.message);
+  }
+});
+
+resourcesPanel.addEventListener("change", async (event) => {
+  const form = event.target.closest(".admin-metadata-form");
+  if (!form) return;
+  try {
+    if (event.target.name === "academicLevel") await updateMetadataMajorOptions(form);
+    if (event.target.name === "category") updateMetadataDocumentTypes(form);
   } catch (error) {
     showError(error.message);
   }

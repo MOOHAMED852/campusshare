@@ -27,9 +27,12 @@ const homeResourceError = document.querySelector("#home-resource-error");
 const uploadForm = document.querySelector("#upload-form");
 const uploadStatus = document.querySelector("#upload-status");
 const uploadLevel = document.querySelector("#upload-level");
-const uploadMajor = document.querySelector("#upload-major");
+const uploadMajorOptions = document.querySelector("#upload-major-options");
 const uploadYear = document.querySelector("#upload-year");
 const uploadCategory = document.querySelector("#upload-category");
+const uploadModule = document.querySelector("#upload-module");
+const uploadNewModule = document.querySelector("#upload-new-module");
+const uploadNewModuleWrap = document.querySelector("#upload-new-module-wrap");
 const uploadType = document.querySelector("#upload-type");
 const uploadExamType = document.querySelector("#upload-exam-type");
 const studentAuthView = document.querySelector("#student-auth-view");
@@ -42,6 +45,8 @@ const mainNav = document.querySelector(".main-nav");
 const academicState = { university: "", level: "", major: "", category: "" };
 let academicYears = [];
 let currentWizardStep = 0;
+let uploadMajorRequest = 0;
+let uploadModuleRequest = 0;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -507,16 +512,70 @@ async function loadAcademicOptions() {
 }
 
 async function updateUploadMajors() {
-  uploadMajor.disabled = true;
-  setOptions(uploadMajor, "Chargement des filières…", []);
-  if (!uploadLevel.value) {
-    uploadMajor.replaceChildren(new Option("Sélectionnez d’abord un niveau", ""));
+  const requestId = ++uploadMajorRequest;
+  const level = uploadLevel.value;
+  uploadMajorOptions.innerHTML = '<p class="upload-major-placeholder">Chargement des filières…</p>';
+  if (!level) {
+    uploadMajorOptions.innerHTML = '<p class="upload-major-placeholder">Sélectionnez d’abord un niveau académique.</p>';
+    await updateUploadModules();
     return;
   }
   try {
-    const data = await apiJson(`/api/majors?level=${encodeURIComponent(uploadLevel.value)}`);
-    setOptions(uploadMajor, data.majors.length ? "Sélectionnez une filière" : "Aucune filière disponible", data.majors.map((major) => major.name));
+    const data = await apiJson(`/api/majors?level=${encodeURIComponent(level)}`);
+    if (requestId !== uploadMajorRequest) return;
+    uploadMajorOptions.innerHTML = data.majors.length
+      ? data.majors.map((major) => `
+          <label class="upload-major-option">
+            <input type="checkbox" name="majors" value="${escapeHtml(major.name)}">
+            <span>${escapeHtml(major.name)}</span>
+          </label>
+        `).join("")
+      : '<p class="upload-major-placeholder">Aucune filière disponible.</p>';
+    await updateUploadModules();
   } catch (error) {
+    if (requestId !== uploadMajorRequest) return;
+    uploadStatus.textContent = error.message;
+  }
+}
+
+async function updateUploadModules() {
+  const requestId = ++uploadModuleRequest;
+  const selectedMajors = [...uploadMajorOptions.querySelectorAll('input[name="majors"]:checked')]
+    .map((input) => input.value);
+  uploadNewModuleWrap.hidden = true;
+  uploadNewModule.required = false;
+  uploadNewModule.value = "";
+  uploadModule.required = true;
+
+  if (!uploadLevel.value || !selectedMajors.length) {
+    uploadModule.replaceChildren(new Option("Sélectionnez d’abord une ou plusieurs filières", ""));
+    uploadModule.disabled = true;
+    return;
+  }
+
+  try {
+    const moduleResults = await Promise.all(selectedMajors.map((major) =>
+      apiJson(`/api/filters?academicLevel=${encodeURIComponent(uploadLevel.value)}&major=${encodeURIComponent(major)}`),
+    ));
+    if (requestId !== uploadModuleRequest) return;
+    const modules = [...new Set(moduleResults.flatMap((result) => result.modules))];
+    uploadModule.replaceChildren(new Option("Sélectionnez un module", ""));
+    modules.sort((left, right) => left.localeCompare(right, "fr"));
+    modules.forEach((module) => uploadModule.add(new Option(module, module)));
+    if (modules.length) {
+      uploadModule.disabled = false;
+      return;
+    }
+
+    uploadModule.replaceChildren(new Option("Ajouter le premier module", "__new__"));
+    uploadModule.value = "__new__";
+    uploadModule.disabled = false;
+    uploadNewModuleWrap.hidden = false;
+    uploadNewModule.required = true;
+  } catch (error) {
+    if (requestId !== uploadModuleRequest) return;
+    uploadModule.replaceChildren(new Option("Impossible de charger les modules", ""));
+    uploadModule.disabled = true;
     uploadStatus.textContent = error.message;
   }
 }
@@ -540,11 +599,21 @@ function updateUploadCategoryFields() {
 
 async function submitUpload(event) {
   event.preventDefault();
-  uploadStatus.textContent = "Téléversement du document…";
   const submitButton = uploadForm.querySelector("button[type='submit']");
+  if (!uploadForm.querySelector('input[name="majors"]:checked')) {
+    uploadStatus.textContent = "Sélectionnez au moins une filière.";
+    return;
+  }
+  if (uploadModule.value === "__new__" && !uploadNewModule.value.trim()) {
+    uploadStatus.textContent = "Saisissez le nom du premier module de cette filière.";
+    return;
+  }
+  uploadStatus.textContent = "Téléversement du document…";
   submitButton.disabled = true;
   try {
-    const response = await fetch("/api/resources", { method: "POST", body: new FormData(uploadForm) });
+    const formData = new FormData(uploadForm);
+    if (uploadModule.value === "__new__") formData.set("module", uploadNewModule.value.trim());
+    const response = await fetch("/api/resources", { method: "POST", body: formData });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Le serveur a répondu ${response.status}.`);
     uploadStatus.textContent = payload.message || "Document reçu. Vos téléchargements sont débloqués immédiatement, mais le document reste privé jusqu’à son approbation.";
@@ -594,6 +663,7 @@ document.querySelectorAll("[data-search]").forEach((button) => {
 });
 
 uploadLevel.addEventListener("change", updateUploadMajors);
+uploadMajorOptions.addEventListener("change", updateUploadModules);
 uploadCategory.addEventListener("change", updateUploadCategoryFields);
 uploadForm.addEventListener("submit", submitUpload);
 document.querySelector("#student-login-form").addEventListener("submit", (event) => {

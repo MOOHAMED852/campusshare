@@ -186,14 +186,19 @@
           <form class="upload-form" id="upload-form" hidden>
           <label>Titre du document<input name="title" maxlength="180" required></label>
           <label>Niveau académique<select name="academicLevel" id="upload-level" required></select></label>
-          <label>Filière<select name="major" id="upload-major" required disabled><option value="">Sélectionnez d’abord un niveau</option></select></label>
+          <fieldset class="upload-major-list" id="upload-major-list">
+            <legend>Filières</legend>
+            <p>Choisissez une ou plusieurs filières.</p>
+            <div id="upload-major-options"><p class="upload-major-placeholder">Sélectionnez d’abord un niveau académique.</p></div>
+          </fieldset>
           <label>Catégorie<select name="category" id="upload-category" required><option value="">Sélectionnez une catégorie</option><option value="Exams">Examens</option><option value="Courses">Cours</option><option value="TD & TP">TD &amp; TP</option><option value="Others">Autres</option></select></label>
           <label>Année académique<select name="academicYear" id="upload-year" required></select></label>
           <label>Semestre<select name="semester" required><option value="">Sélectionnez un semestre</option></select></label>
-          <label>Module<input name="module" maxlength="120" required></label>
+          <label>Module existant<select name="module" id="upload-module" required disabled><option value="">Sélectionnez d’abord une ou plusieurs filières</option></select></label>
+          <label id="upload-new-module-wrap" hidden>Nouveau module<input id="upload-new-module" maxlength="120"></label>
           <label id="upload-type-wrap">Type de document<select name="documentType" id="upload-type" required><option value="">Sélectionnez d’abord une catégorie</option></select></label>
           <label id="upload-exam-wrap" hidden>Type d’examen<select name="examType" id="upload-exam-type"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session">Session normale</option><option value="Rattrapage">Rattrapage</option></select></label>
-          <label class="upload-file-label">Fichier à partager<input type="file" name="file" accept="*/*" required><small>Tous les types de fichiers · 20 Mo maximum</small></label>
+          <label class="upload-file-label">Fichier à partager<input type="file" name="file" accept="*/*" required><small>Photos, vidéos et autres fichiers · 20 Mo maximum</small></label>
           <label class="upload-file-label" id="correction-wrap" hidden>Correction PDF facultative<input type="file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé après approbation.</small></label>
           <button class="button upload-submit" type="submit">Envoyer pour vérification <span aria-hidden="true">→</span></button>
             <p class="upload-status" id="upload-status" role="status" aria-live="polite"></p>
