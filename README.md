@@ -1,6 +1,6 @@
 # MaBiblio
 
-MaBiblio is served by the Flask application in `app.py`. SQLite data and private PDF uploads are created in the ignored `instance/` directory the first time the server starts.
+MaBiblio is served by the Flask application in `app.py`. SQLite data and private document uploads are created in the ignored `instance/` directory the first time the server starts.
 
 ## Windows setup
 
@@ -17,7 +17,7 @@ $env:MABIBLIO_SESSION_SECRET = "replace-with-a-different-long-random-secret"
 
 Open `http://127.0.0.1:8000`. Keep the server running while using the site. Sign in through the normal student login using the verified account whose email matches `MABIBLIO_ADMIN_EMAIL`, then open `/admin.html` to manage documents and student accounts. No separate administrator password is used. These environment variables apply only to the current PowerShell session.
 
-The admin dashboard also lists student accounts, verified-email status, recent sign-ins, PDF download events, approximate active time, and an online indicator based on activity in the last two minutes. Active time is estimated from visible-site heartbeats, not exact attention tracking. Activity events are automatically deleted after 180 days. Passwords and IP addresses are not included in the activity dashboard.
+The admin dashboard also lists student accounts, verified-email status, recent sign-ins, document download events, approximate active time, and an online indicator based on activity in the last two minutes. Active time is estimated from visible-site heartbeats, not exact attention tracking. Activity events are automatically deleted after 180 days. Passwords and IP addresses are not included in the activity dashboard.
 
 The configured administrator can grant a verified student the limited “responsable” role from the student list. Responsible users can publish official documents but cannot manage accounts or roles, review/delete resources, or change majors and academic years. They sign in with their normal student account and reopen `/admin.html` after the role is granted. The administrator can remove this access from the same student list.
 
@@ -39,7 +39,7 @@ SMTP port defaults to `587`, and STARTTLS is enabled unless `MABIBLIO_SMTP_START
 
 Students who forget their password can use “Mot de passe oublié ?” on the account panel. A verified account receives a one-hour reset link by e-mail; the new password must contain 12 to 128 characters.
 
-Keep SMTP credentials private. A verified student account is required to download any PDF. A contribution counts only after administrator approval. Three unique, approved student PDFs unlock downloads of student-contributed PDFs for 72 hours; each further batch of three approved PDFs queues another 72-hour period. Administrator-published documents are approved immediately and do not require contributions, but still require sign-in to download.
+Keep SMTP credentials private. A verified student account is required to download any document. Students can contribute any file type up to 20 MiB per file, selecting Exams, Courses, TD & TP, or Others. Approved submissions in the first three categories appear in their selected academic section; Others appears in the student-contributions section. PDFs and PNG/JPG images can be previewed; other formats are downloaded as attachments for administrator review. Each unique submission immediately grants 72 hours of download access, while the submitted file remains private until administrator approval. If the submission is rejected, its access grant is revoked. Three unique, approved files also earn another 72 hours; further batches of three approved files queue additional access. Administrator-published documents are approved immediately and do not require contributions, but still require sign-in to download.
 
 ## One-time student account cleanup
 
@@ -64,16 +64,18 @@ The local Flask server is for development. Use a production WSGI server and HTTP
 ## API overview
 
 - `GET /api/levels`, `/api/majors`, `/api/academic-years`, `/api/filters`
-- `GET /api/resources` (approved documents only; supports academic filters, `limit`, `offset`, and `search`)
-- `POST /api/resources` (PDF upload; submissions are pending until an administrator approves them)
+- `GET /api/resources` (approved documents only; supports academic filters, `studentContributions=1`, `limit`, `offset`, and `search`)
+- `POST /api/resources` (any file type up to 20 MiB; submissions are pending until an administrator approves them)
 - `GET /api/resources/<id>`, `/preview`, `/download`
 - `POST /api/student/register`, `GET /api/student/verify`, `GET /api/student/account`, `POST`/`DELETE /api/student/session`
 - `POST /api/student/activity` (authenticated visible-page activity heartbeat)
 - `GET /api/admin/resources` (requires the verified student session matching `MABIBLIO_ADMIN_EMAIL`)
 - `GET /api/admin/students`, `/api/admin/students/<id>/activity` (requires admin authentication)
-- `GET`, `DELETE /api/admin/session`; `POST /api/admin/resources` (publish an official PDF immediately); `POST /api/admin/resources/<id>/review`, `/correction`; `DELETE /api/admin/resources/<id>`
+- `GET`, `DELETE /api/admin/session`; `POST /api/admin/resources` (publish an official document immediately); `POST /api/admin/resources/<id>/review`, `/correction`; `DELETE /api/admin/resources/<id>`
 - `POST /api/admin/majors`, `/api/admin/academic-years`
+
+Multi-major uploads are counted once per file in library totals and upload confirmations, while remaining available through each selected major. The upload response's `placementCount` reports the number of major-specific listings.
 
 `MABIBLIO_ADMIN_EMAIL` is an authorization identity and must match the email of an existing verified student account. `MABIBLIO_CONTACT_EMAIL` is displayed publicly and does not grant administrator access. The legacy `MABIBLIO_ADMIN_TOKEN` variable no longer authorizes admin actions.
 
-View and download counts are stored in SQLite. Public endpoints return approved files only; unreviewed PDFs are kept outside the public web directory.
+View and download counts are stored in SQLite. Public endpoints return approved files only; unreviewed documents are kept outside the public web directory.

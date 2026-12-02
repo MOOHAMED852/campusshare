@@ -82,16 +82,16 @@ async function loadResource() {
     }
 
     document.title = `${resource.title || "Ressource"} — MaBiblio`;
-    const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP" };
+    const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" };
     setMetadata("#detail-category", categoryLabels[resource.category || resource.type] || resource.category || resource.type);
     setMetadata("#detail-title", resource.title);
-    setMetadata("#detail-path", [resource.academicLevel, resource.major, resource.academicYear, resource.semester, resource.module].filter(Boolean).join(" · "));
+    setMetadata("#detail-path", [resource.academicLevel, resource.majorNames || resource.major, resource.academicYear, resource.semester, resource.module].filter(Boolean).join(" · "));
     setMetadata("#detail-level", resource.academicLevel);
-    setMetadata("#detail-major", resource.major);
+    setMetadata("#detail-major", resource.majorNames || resource.major);
     setMetadata("#detail-year", resource.academicYear);
     setMetadata("#detail-semester", resource.semester);
     setMetadata("#detail-module", resource.module);
-    const documentTypeLabels = { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" };
+    const documentTypeLabels = { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction", Other: "Autre" };
     setMetadata("#detail-document-type", documentTypeLabels[resource.documentType] || resource.documentType);
     setMetadata("#detail-exam-type", resource.examType === "Normal Session" ? "Session normale" : resource.examType === "Rattrapage" ? "Rattrapage" : resource.examType);
     setMetadata("#detail-viewers", Number.isSafeInteger(resource.viewerCount) ? resource.viewerCount.toLocaleString("fr-FR") : "—");
@@ -109,12 +109,12 @@ async function loadResource() {
     if (locked) {
       const cover = document.createElement("div");
       cover.className = "detail-document-cover";
-      cover.textContent = "PDF verrouillé · 3 PDF approuvés requis";
+      cover.textContent = "Document verrouillé · un dépôt débloque 72 h d’accès";
       preview.append(cover);
       document.querySelector("#detail-access-note").hidden = false;
       document.querySelector("#detail-access-text").textContent = requiresSignIn
-        ? "Connectez-vous pour télécharger. Les PDF étudiants nécessitent aussi trois contributions approuvées."
-        : "Trois PDF étudiants uniques approuvés sont nécessaires pour télécharger pendant 72 heures.";
+        ? "Connectez-vous pour télécharger. Un dépôt débloque immédiatement l’accès pendant 72 heures."
+        : "Soumettez un document pour débloquer immédiatement l’accès pendant 72 heures. Trois contributions approuvées prolongent l’accès.";
     } else if (previewUrl && (/\.pdf(?:[?#]|$)/i.test(previewUrl) || previewType.includes("pdf"))) {
       const frame = document.createElement("iframe");
       frame.src = `${previewUrl}#page=1&toolbar=0&navpanes=0`;

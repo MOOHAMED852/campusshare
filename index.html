@@ -46,7 +46,7 @@
         <div class="hero-copy">
           <div class="eyebrow hero-eyebrow"><span class="eyebrow-dot"></span> LE SAVOIR DE VOTRE CAMPUS, À PARTAGER</div>
           <h1>De bonnes notes.<br><span>Ensemble, on avance.</span></h1>
-          <p class="hero-description">Les PDF étudiants sont vérifiés avant publication. Trois PDF uniques approuvés ouvrent les téléchargements des documents étudiants pendant 72 heures. Les PDF ajoutés par l’administration sont publiés directement.</p>
+          <p class="hero-description">Les fichiers partagés par les étudiants restent privés jusqu’à leur approbation. Chaque dépôt débloque immédiatement les téléchargements étudiants pendant 72 heures. Trois fichiers uniques approuvés prolongent l’accès de 72 heures supplémentaires.</p>
           <form class="search-form" id="search-form" role="search">
             <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             <label class="sr-only" for="resource-search">Rechercher des ressources ou des cours</label>
@@ -134,7 +134,7 @@
       <div class="container">
         <div class="section-heading resources-heading">
           <div><div class="eyebrow">DOCUMENTS APPROUVÉS PARTAGÉS PAR LES ÉTUDIANTS</div><h2>DOCUMENTS PARTAGÉS PAR LES ÉTUDIANTS</h2><p>Découvrez les ressources académiques partagées par les étudiants.</p></div>
-          <a class="text-button" href="/library.html">Voir tout <span aria-hidden="true">→</span></a>
+          <a class="text-button" href="/library.html?studentContributions=1">Voir tout <span aria-hidden="true">→</span></a>
         </div>
         <div class="carousel-heading"><span class="gallery-count" id="home-gallery-count">Documents approuvés</span><div class="carousel-controls"><button class="carousel-arrow" id="home-prev" type="button" aria-label="Faire défiler vers la gauche" disabled>←</button><button class="carousel-arrow" id="home-next" type="button" aria-label="Faire défiler vers la droite" disabled>→</button></div></div>
         <div class="carousel-viewport" id="home-carousel" tabindex="0" aria-label="Documents partagés par les étudiants"><div class="carousel-track" id="home-resource-track"></div></div>
@@ -187,13 +187,13 @@
           <label>Titre du document<input name="title" maxlength="180" required></label>
           <label>Niveau académique<select name="academicLevel" id="upload-level" required></select></label>
           <label>Filière<select name="major" id="upload-major" required disabled><option value="">Sélectionnez d’abord un niveau</option></select></label>
-          <label>Catégorie<select name="category" id="upload-category" required><option value="">Sélectionnez une catégorie</option><option value="Exams">Examens</option><option value="Courses">Cours</option><option value="TD & TP">TD &amp; TP</option></select></label>
+          <label>Catégorie<select name="category" id="upload-category" required><option value="">Sélectionnez une catégorie</option><option value="Exams">Examens</option><option value="Courses">Cours</option><option value="TD & TP">TD &amp; TP</option><option value="Others">Autres</option></select></label>
           <label>Année académique<select name="academicYear" id="upload-year" required></select></label>
           <label>Semestre<select name="semester" required><option value="">Sélectionnez un semestre</option></select></label>
           <label>Module<input name="module" maxlength="120" required></label>
           <label id="upload-type-wrap">Type de document<select name="documentType" id="upload-type" required><option value="">Sélectionnez d’abord une catégorie</option></select></label>
           <label id="upload-exam-wrap" hidden>Type d’examen<select name="examType" id="upload-exam-type"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session">Session normale</option><option value="Rattrapage">Rattrapage</option></select></label>
-          <label class="upload-file-label">Document PDF<input type="file" name="file" accept="application/pdf,.pdf" required><small>PDF uniquement · 20 Mo maximum</small></label>
+          <label class="upload-file-label">Fichier à partager<input type="file" name="file" accept="*/*" required><small>Tous les types de fichiers · 20 Mo maximum</small></label>
           <label class="upload-file-label" id="correction-wrap" hidden>Correction PDF facultative<input type="file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé après approbation.</small></label>
           <button class="button upload-submit" type="submit">Envoyer pour vérification <span aria-hidden="true">→</span></button>
             <p class="upload-status" id="upload-status" role="status" aria-live="polite"></p>

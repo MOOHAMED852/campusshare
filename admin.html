@@ -101,7 +101,7 @@
             <label>Module<input name="module" maxlength="120" required></label>
             <label>Type de document<select name="documentType" id="admin-upload-type" required><option value="">Sélectionnez d’abord une catégorie</option></select></label>
             <label id="admin-upload-exam-wrap" hidden>Type d’examen<select name="examType" id="admin-upload-exam-type"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session">Session normale</option><option value="Rattrapage">Rattrapage</option></select></label>
-            <label class="admin-upload-file">Documents<input type="file" name="files" accept="application/pdf,.pdf,image/png,.png,image/jpeg,.jpg,.jpeg" multiple required><small>PDF, PNG ou JPG · 20 Mo maximum par fichier</small></label>
+            <label class="admin-upload-file">Documents<input type="file" name="files" accept="*/*" multiple required><small>Tous les types de fichiers · 20 Mo maximum par fichier</small></label>
             <label class="admin-upload-file" id="admin-upload-correction-wrap" hidden>Correction PDF facultative<input type="file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé.</small></label>
             <button class="button button-primary" type="submit">Publier immédiatement</button>
           </form>

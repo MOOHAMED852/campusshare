@@ -1,9 +1,10 @@
 const LEVELS = ["Tronc Commun", "Licence", "Master", "Cycle Ingénieur"];
-const CATEGORIES = ["Exams", "Courses", "TD & TP"];
+const CATEGORIES = ["Exams", "Courses", "TD & TP", "Others"];
 const DOCUMENT_TYPES = {
   Exams: ["Exam"],
   Courses: ["Course"],
   "TD & TP": ["TD", "TP", "Correction"],
+  Others: ["Other"],
 };
 
 const levelGrid = document.querySelector("#level-grid");
@@ -107,7 +108,7 @@ function renderStudentAccount(account) {
     const starts = new Date(account.nextAccessStartsAt).toLocaleString("fr-FR");
     accessMessage.textContent = `Prochain accès prévu à partir du ${starts}. Vous pouvez continuer à contribuer pour préparer les renouvellements suivants.`;
   } else {
-    accessMessage.textContent = `${account.approvedForNextAccess} PDF approuvé(s) sur ${account.requiredContributions} pour débloquer les téléchargements étudiants pendant ${account.accessDurationHours} heures. Il en reste ${account.remainingContributions}.`;
+    accessMessage.textContent = `${account.approvedForNextAccess} fichier(s) approuvé(s) sur ${account.requiredContributions} pour prolonger les téléchargements étudiants de ${account.accessDurationHours} heures. Il en reste ${account.remainingContributions}. Un nouveau dépôt débloque immédiatement l’accès pendant ${account.accessDurationHours} heures.`;
   }
 }
 
@@ -186,7 +187,7 @@ function setOptions(select, placeholder, values, selected = "", labelMap = null)
 }
 
 function categoryLabel(category) {
-  return category === "Exams" ? "Examens" : category === "Courses" ? "Cours" : category === "TD & TP" ? "TD & TP" : category;
+  return category === "Exams" ? "Examens" : category === "Courses" ? "Cours" : category === "TD & TP" ? "TD & TP" : category === "Others" ? "Autres" : category;
 }
 
 function documentTypeLabel(type) {
@@ -196,13 +197,14 @@ function documentTypeLabel(type) {
     TD: "TD",
     TP: "TP",
     Correction: "Correction",
+    Other: "Autre",
   };
   return labels[type] || type;
 }
 
 function documentCard(resource) {
   const title = escapeHtml(resource.title);
-  const path = [resource.academicLevel, resource.major, resource.module, resource.semester, resource.academicYear]
+  const path = [resource.academicLevel, resource.majorNames || resource.major, resource.module, resource.semester, resource.academicYear]
     .filter(Boolean).map(escapeHtml).join(" · ");
   const details = `/resource.html?id=${encodeURIComponent(resource.id)}`;
   const locked = Boolean(resource.downloadLocked);
@@ -214,11 +216,14 @@ function documentCard(resource) {
     : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
   const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
+  const isPdf = fileType === "PDF";
   const cover = locked
-    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>3 PDF approuvés requis</span></div></div>`
+    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>Un dépôt débloque 72 h d’accès</span></div></div>`
     : isImage
       ? `<div class="resource-cover"><img class="resource-preview-image" src="${preview}" alt="Aperçu de ${title}" loading="lazy"><span class="file-type">${fileType}</span></div>`
-      : `<div class="resource-cover"><iframe class="resource-preview-frame" src="${preview}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`;
+      : isPdf
+        ? `<div class="resource-cover"><iframe class="resource-preview-frame" src="${preview}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`
+        : `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Fichier à télécharger</span></div>`;
   const downloadAction = requiresSignIn
     ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
     : locked
@@ -289,7 +294,7 @@ async function loadHomeDocuments() {
   const next = document.querySelector("#home-next");
   const empty = document.querySelector("#empty-home-resources");
   try {
-    const data = await apiJson("/api/resources?limit=8");
+    const data = await apiJson("/api/resources?limit=8&studentContributions=1");
     track.innerHTML = data.resources.length
       ? data.resources.map(documentCard).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
@@ -519,7 +524,7 @@ async function updateUploadMajors() {
 function updateUploadCategoryFields() {
   const category = uploadCategory.value;
   const types = DOCUMENT_TYPES[category] || [];
-  setOptions(uploadType, "Sélectionnez un type de document", types, "", {
+  setOptions(uploadType, "Sélectionnez un type de document", types, category === "Others" ? "Other" : "", {
     Exam: "Examen",
     Course: "Cours",
     TD: "TD",
@@ -535,14 +540,14 @@ function updateUploadCategoryFields() {
 
 async function submitUpload(event) {
   event.preventDefault();
-  uploadStatus.textContent = "Téléversement du PDF…";
+  uploadStatus.textContent = "Téléversement du document…";
   const submitButton = uploadForm.querySelector("button[type='submit']");
   submitButton.disabled = true;
   try {
     const response = await fetch("/api/resources", { method: "POST", body: new FormData(uploadForm) });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Le serveur a répondu ${response.status}.`);
-    uploadStatus.textContent = "Document reçu. Il est en attente d’approbation et apparaîtra dans la bibliothèque une fois approuvé.";
+    uploadStatus.textContent = payload.message || "Document reçu. Vos téléchargements sont débloqués immédiatement, mais le document reste privé jusqu’à son approbation.";
     uploadForm.reset();
     await updateUploadMajors();
     updateUploadCategoryFields();

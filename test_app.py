@@ -78,10 +78,12 @@ class MaBiblioApiTests(unittest.TestCase):
         self.temporary_directory.cleanup()
 
     @staticmethod
-    def make_pdf(width=72, page_count=1):
+    def make_pdf(width=72, page_count=1, password=None):
         writer = PdfWriter()
         for index in range(page_count):
             writer.add_blank_page(width=width + index, height=72)
+        if password:
+            writer.encrypt(user_password=password)
         output = io.BytesIO()
         writer.write(output)
         return output.getvalue()
@@ -104,18 +106,20 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return student_id
 
-    def upload_course(self, filename="notes.pdf", pdf_data=None, title="Linear algebra notes"):
+    def upload_course(self, filename="notes.pdf", pdf_data=None, title="Linear algebra notes", category="Courses"):
+        document_types = {"Exams": "Exam", "Courses": "Course", "TD & TP": "TD", "Others": "Other"}
         return self.client.post(
             "/api/resources",
             data={
                 "title": title,
                 "academicLevel": "Licence",
                 "major": "Computer Science",
-                "category": "Courses",
+                "category": category,
                 "academicYear": "2025–2026",
                 "semester": "S1",
                 "module": "Linear Algebra",
-                "documentType": "Course",
+                "documentType": document_types[category],
+                "examType": "Normal Session" if category == "Exams" else "",
                 "file": (io.BytesIO(pdf_data or self.make_pdf(width=72 + sum(filename.encode()) % 1000)), filename),
             },
             content_type="multipart/form-data",
@@ -126,6 +130,43 @@ class MaBiblioApiTests(unittest.TestCase):
             f"/api/admin/resources/{resource_id}/review",
             json={"status": "approved"},
         )
+
+    def test_existing_access_grants_migrate_for_submission_grants(self):
+        legacy_database = Path(self.temporary_directory.name) / "legacy.sqlite3"
+        connection = campus_app.sqlite3.connect(legacy_database)
+        try:
+            connection.execute(
+                """
+                CREATE TABLE student_access_grants (
+                    id INTEGER PRIMARY KEY,
+                    student_id INTEGER NOT NULL,
+                    starts_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        original_database = campus_app.DATABASE_PATH
+        campus_app.DATABASE_PATH = legacy_database
+        try:
+            campus_app.initialize_db()
+        finally:
+            campus_app.DATABASE_PATH = original_database
+
+        connection = campus_app.sqlite3.connect(legacy_database)
+        try:
+            columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(student_access_grants)")
+            }
+        finally:
+            connection.close()
+        self.assertIn("grant_type", columns)
+        self.assertIn("source_resource_id", columns)
 
     def test_tronc_commun_has_default_majors(self):
         response = self.client.get("/api/majors?level=Tronc%20Commun")
@@ -353,31 +394,195 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(download.status_code, 200)
         download.close()
 
-    def test_student_documents_are_locked_until_access_is_granted(self):
+    def test_pending_student_submission_grants_access_but_stays_private_until_approval(self):
         self.create_verified_student()
-        upload = self.upload_course()
-        resource_id = upload.get_json()["id"]
-        self.assertEqual(self.approve(resource_id).status_code, 200)
-        self.assertTrue(self.client.get(f"/api/resources/{resource_id}").get_json()["resource"]["downloadLocked"])
-        self.client.delete("/api/student/session")
-        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/preview").status_code, 401)
-        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/download").status_code, 401)
-        self.client.post(
-            "/api/student/session",
-            json={"email": "student@example.com", "password": "secure-student-password"},
-        )
-        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/preview").status_code, 403)
-        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/download").status_code, 403)
+        existing_upload = self.upload_course(filename="first-student.pdf", title="First student's notes")
+        existing_id = existing_upload.get_json()["id"]
+        self.assertEqual(self.approve(existing_id).status_code, 200)
 
-    def test_duplicate_pdf_hash_or_name_and_page_count_is_rejected(self):
+        self.client.delete("/api/student/session")
+        self.create_verified_student(email="another-student@example.com")
+        self.assertFalse(self.client.get("/api/student/account").get_json()["canDownloadStudentContributions"])
+
+        pending = self.upload_course(filename="second-student.pdf", title="Second student's notes")
+        self.assertEqual(pending.status_code, 201)
+        pending_id = pending.get_json()["id"]
+        self.assertIn("accès aux téléchargements est activé", pending.get_json()["message"])
+        self.assertGreater(
+            datetime.fromisoformat(pending.get_json()["accessUntil"]),
+            datetime.now(timezone.utc) + timedelta(days=2, hours=23),
+        )
+        self.assertTrue(self.client.get("/api/student/account").get_json()["canDownloadStudentContributions"])
+
+        public_resources = self.client.get("/api/resources?limit=100").get_json()
+        self.assertEqual(public_resources["total"], 1)
+        self.assertEqual([resource["id"] for resource in public_resources["resources"]], [existing_id])
+        self.assertEqual(self.client.get(f"/api/resources/{pending_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/resources/{pending_id}/preview").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/resources/{pending_id}/download").status_code, 404)
+        existing_download = self.client.get(f"/api/resources/{existing_id}/download")
+        self.assertEqual(existing_download.status_code, 200)
+        existing_download.close()
+
+        rejection = self.admin_client.post(
+            f"/api/admin/resources/{pending_id}/review",
+            json={"status": "rejected"},
+        )
+        self.assertEqual(rejection.status_code, 200)
+        self.assertTrue(rejection.get_json()["accessRevoked"])
+        self.assertFalse(self.client.get("/api/student/account").get_json()["canDownloadStudentContributions"])
+        self.assertEqual(self.client.get(f"/api/resources/{existing_id}/download").status_code, 403)
+
+        deleted_pending = self.upload_course(filename="third-student.pdf", title="Third student's notes")
+        deleted_pending_id = deleted_pending.get_json()["id"]
+        self.assertTrue(self.client.get("/api/student/account").get_json()["canDownloadStudentContributions"])
+        deleted = self.admin_client.delete(f"/api/admin/resources/{deleted_pending_id}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(self.client.get("/api/student/account").get_json()["canDownloadStudentContributions"])
+
+    def test_student_upload_accepts_images_and_images_count_toward_access(self):
         self.create_verified_student()
-        first = self.upload_course(filename="same-name.pdf", pdf_data=self.make_pdf(width=72))
+        image_data = bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+            "0000000d49444154789c636000020000050001a5f645400000000049454e44ae426082"
+        )
+        image_upload = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Lecture diagram",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "file": (io.BytesIO(image_data), "diagram.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(image_upload.status_code, 201)
+        image_id = image_upload.get_json()["id"]
+        self.assertEqual(self.approve(image_id).status_code, 200)
+
+        with campus_app.connect_db() as connection:
+            image = connection.execute(
+                "SELECT file_type, file_mime FROM resources WHERE id = ?",
+                (image_id,),
+            ).fetchone()
+        self.assertEqual(image["file_type"], "PNG")
+        self.assertEqual(image["file_mime"], "image/png")
+        preview = self.admin_client.get(f"/api/admin/resources/{image_id}/preview")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.mimetype, "image/png")
+        self.assertEqual(preview.data, image_data)
+        preview.close()
+
+        for index in range(2):
+            upload = self.upload_course(filename=f"notes-{index}.pdf", title=f"Notes {index}")
+            self.assertEqual(upload.status_code, 201)
+            self.assertEqual(self.approve(upload.get_json()["id"]).status_code, 200)
+        account = self.client.get("/api/student/account").get_json()
+        self.assertTrue(account["canDownloadStudentContributions"])
+
+    def test_student_upload_accepts_encrypted_pdf_for_admin_review(self):
+        self.create_verified_student()
+        upload = self.upload_course(
+            filename="protected-notes.pdf",
+            pdf_data=self.make_pdf(password="review-password"),
+        )
+
+        self.assertEqual(upload.status_code, 201)
+        self.assertIsNone(upload.get_json()["pageCount"])
+        pending = self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["fileName"], "protected-notes.pdf")
+
+    def test_student_upload_accepts_other_file_types_as_private_attachments(self):
+        self.create_verified_student()
+        document_data = b"PK\x03\x04sample word-processing document"
+        upload = self.upload_course(
+            filename="lecture-notes.docx",
+            pdf_data=document_data,
+            title="Lecture notes",
+        )
+
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(upload.get_json()["status"], "pending")
+        pending = self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]
+        self.assertEqual(pending[0]["fileType"], "DOCX")
+        self.assertEqual(pending[0]["previewType"], "download")
+        self.assertEqual(
+            self.client.get(f"/api/resources/{resource_id}/preview").status_code,
+            404,
+        )
+
+        preview = self.admin_client.get(f"/api/admin/resources/{resource_id}/preview")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.mimetype, "application/octet-stream")
+        self.assertIn("attachment", preview.headers["Content-Disposition"])
+        self.assertEqual(preview.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(preview.data, document_data)
+        preview.close()
+
+    def test_student_categories_keep_their_sections_and_others_go_to_student_documents(self):
+        self.create_verified_student()
+
+        first_course = self.upload_course(filename="first-course.pdf", title="First course")
+        self.assertEqual(first_course.status_code, 201)
+        self.assertEqual(self.approve(first_course.get_json()["id"]).status_code, 200)
+
+        second_course = self.upload_course(filename="second-course.pdf", title="Second course")
+        self.assertEqual(second_course.status_code, 201)
+        self.assertEqual(self.approve(second_course.get_json()["id"]).status_code, 200)
+
+        other_document = self.upload_course(
+            filename="student-handout.docx",
+            pdf_data=b"student-uploaded-other-file",
+            title="Student handout",
+            category="Others",
+        )
+        self.assertEqual(other_document.status_code, 201)
+        account = self.client.get("/api/student/account").get_json()
+        self.assertTrue(account["canDownloadStudentContributions"])
+
+        pending_id = other_document.get_json()["id"]
+        self.assertEqual(
+            self.client.get(f"/api/resources/{pending_id}").status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get("/api/resources?studentContributions=1&category=Others").get_json()["total"],
+            0,
+        )
+
+        self.assertEqual(self.approve(pending_id).status_code, 200)
+        student_courses = self.client.get(
+            "/api/resources?studentContributions=1&category=Courses"
+        ).get_json()
+        student_others = self.client.get(
+            "/api/resources?studentContributions=1&category=Others"
+        ).get_json()
+        self.assertEqual(student_courses["total"], 2)
+        self.assertEqual(student_others["total"], 1)
+        self.assertEqual(student_others["resources"][0]["id"], pending_id)
+        self.assertTrue(student_others["resources"][0]["studentContribution"])
+
+    def test_duplicate_student_upload_is_based_on_exact_file_content(self):
+        self.create_verified_student()
+        original_data = self.make_pdf(width=72)
+        first = self.upload_course(filename="same-name.pdf", pdf_data=original_data)
         self.assertEqual(first.status_code, 201)
-        exact_duplicate = self.upload_course(filename="renamed-copy.pdf", pdf_data=self.make_pdf(width=72))
+
+        same_name_different_content = self.upload_course(
+            filename="same-name.pdf",
+            pdf_data=self.make_pdf(width=90),
+        )
+        self.assertEqual(same_name_different_content.status_code, 201)
+        exact_duplicate = self.upload_course(filename="renamed-copy.pdf", pdf_data=original_data)
         self.assertEqual(exact_duplicate.status_code, 409)
-        same_name_and_pages = self.upload_course(filename="same-name.pdf", pdf_data=self.make_pdf(width=90))
-        self.assertEqual(same_name_and_pages.status_code, 409)
-        self.assertEqual(len(self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]), 1)
+        self.assertEqual(len(self.admin_client.get("/api/admin/resources?status=pending").get_json()["resources"]), 2)
 
     def test_expired_access_can_be_renewed_with_three_new_approved_pdfs(self):
         student_id = self.create_verified_student()
@@ -437,7 +642,9 @@ class MaBiblioApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 201)
         payload = response.get_json()
-        self.assertEqual(payload["count"], 4)
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["placementCount"], 4)
+        self.assertEqual(payload["majorCount"], 2)
         self.assertEqual(len(payload["resourceIds"]), 4)
 
         with campus_app.connect_db() as connection:
@@ -448,8 +655,59 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual({row["major"] for row in rows}, {"Computer Science", "Software Engineering"})
         self.assertEqual({row["file_type"] for row in rows}, {"PDF", "PNG"})
         public_resources = self.client.get("/api/resources?limit=100").get_json()
-        self.assertEqual(public_resources["total"], 4)
-        self.assertEqual(len(public_resources["resources"]), 4)
+        self.assertEqual(public_resources["total"], 2)
+        self.assertEqual(len(public_resources["resources"]), 2)
+        self.assertTrue(all(
+            "Computer Science" in resource["majorNames"]
+            and "Software Engineering" in resource["majorNames"]
+            for resource in public_resources["resources"]
+        ))
+        detail = self.client.get(
+            f"/api/resources/{public_resources['resources'][0]['id']}"
+        ).get_json()["resource"]
+        self.assertIn("Computer Science", detail["majorNames"])
+        self.assertIn("Software Engineering", detail["majorNames"])
+
+        admin_resources = self.admin_client.get(
+            "/api/admin/resources?status=approved"
+        ).get_json()["resources"]
+        self.assertEqual(len(admin_resources), 4)
+        self.assertTrue(all(
+            "Computer Science" in resource["majorNames"]
+            and "Software Engineering" in resource["majorNames"]
+            for resource in admin_resources
+        ))
+
+        computer_science = self.client.get(
+            "/api/resources?major=Computer%20Science&limit=100"
+        ).get_json()
+        software_engineering = self.client.get(
+            "/api/resources?major=Software%20Engineering&limit=100"
+        ).get_json()
+        self.assertEqual(computer_science["total"], 2)
+        self.assertEqual(software_engineering["total"], 2)
+        self.assertEqual(len(computer_science["resources"]), 2)
+        self.assertEqual(len(software_engineering["resources"]), 2)
+
+        with campus_app.connect_db() as connection:
+            major_rows = connection.execute(
+                "SELECT id, major, file_path FROM resources WHERE file_name = ? ORDER BY major",
+                ("notes.pdf",),
+            ).fetchall()
+        computer_science_row = next(row for row in major_rows if row["major"] == "Computer Science")
+        software_engineering_row = next(row for row in major_rows if row["major"] == "Software Engineering")
+        delete = self.admin_client.delete(f"/api/admin/resources/{computer_science_row['id']}")
+        self.assertEqual(delete.status_code, 200)
+        self.assertTrue((campus_app.UPLOAD_DIR / computer_science_row["file_path"]).is_file())
+        remaining_major = self.client.get(
+            "/api/resources?major=Software%20Engineering&limit=100"
+        ).get_json()
+        self.assertEqual(remaining_major["total"], 2)
+        remaining_preview = self.client.get(
+            f"/api/resources/{software_engineering_row['id']}/preview"
+        )
+        self.assertEqual(remaining_preview.status_code, 200)
+        remaining_preview.close()
 
     def test_admin_published_pdfs_are_immediately_public_and_ungated(self):
         self.create_verified_student()

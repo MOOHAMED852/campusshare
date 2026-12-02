@@ -114,7 +114,7 @@ function lockDashboard() {
 }
 
 function renderAdminResource(resource) {
-  const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP" };
+  const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" };
   const examTypeLabels = { "Normal Session": "Session normale", Rattrapage: "Rattrapage" };
   const path = [resource.academicLevel, resource.major, categoryLabels[resource.category] || resource.category, resource.academicYear, resource.semester, resource.module, examTypeLabels[resource.examType] || resource.examType]
     .filter(Boolean).map(escapeHtml).join(" · ");
@@ -131,9 +131,12 @@ function renderAdminResource(resource) {
   const submitter = resource.submittedBy ? `<small>Soumis par ${escapeHtml(resource.submittedBy)}</small>` : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
   const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
+  const isPdf = fileType === "PDF";
   const preview = isImage
     ? `<img src="${escapeHtml(resource.previewUrl)}" alt="Aperçu administrateur : ${escapeHtml(resource.title)}">`
-    : `<iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe>`;
+    : isPdf
+      ? `<iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe>`
+      : `<div class="admin-attachment-preview"><strong>${escapeHtml(fileType)}</strong><a href="${escapeHtml(resource.previewUrl)}" download="${fileName}">Télécharger pour vérifier</a></div>`;
   return `<article class="admin-resource">
     <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${correctionStatus}</div>
     <div class="admin-resource-preview">${preview}</div>
@@ -206,7 +209,7 @@ async function loadStudentActivity(studentId) {
     const eventLabels = {
       sign_in: "Connexion",
       sign_out: "Déconnexion",
-      download: "Téléchargement d’un PDF",
+      download: "Téléchargement d’un document",
       correction_download: "Téléchargement d’une correction",
     };
     const events = result.events.length
@@ -310,7 +313,7 @@ adminUploadForm.addEventListener("submit", async (event) => {
       method: "POST",
       body: new FormData(adminUploadForm),
     });
-    status.textContent = `${result.count} document(s) publié(s) immédiatement.`;
+    status.textContent = `${result.count} document(s) publié(s) immédiatement dans ${result.majorCount} filière(s).`;
     adminUploadForm.reset();
     await updateAdminUploadMajors();
     updateAdminUploadCategoryFields();

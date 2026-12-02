@@ -48,17 +48,17 @@ function setOptions(select, placeholder, values, selected = "", labelMap = null)
 }
 
 function categoryLabel(category) {
-  return category === "Exams" ? "Examens" : category === "Courses" ? "Cours" : category === "TD & TP" ? "TD & TP" : category;
+  return category === "Exams" ? "Examens" : category === "Courses" ? "Cours" : category === "TD & TP" ? "TD & TP" : category === "Others" ? "Autres" : category;
 }
 
 function documentTypeLabel(type) {
-  const labels = { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" };
+  const labels = { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction", Other: "Autre" };
   return labels[type] || type;
 }
 
 function resourceCard(resource) {
   const title = escapeHtml(resource.title);
-  const path = [resource.academicLevel, resource.major, resource.module, resource.semester, resource.academicYear]
+  const path = [resource.academicLevel, resource.majorNames || resource.major, resource.module, resource.semester, resource.academicYear]
     .filter(Boolean).map(escapeHtml).join(" · ");
   const locked = Boolean(resource.downloadLocked);
   const requiresSignIn = Boolean(resource.requiresSignIn);
@@ -67,11 +67,14 @@ function resourceCard(resource) {
     : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
   const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
+  const isPdf = fileType === "PDF";
   const cover = locked
-    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>3 PDF approuvés requis</span></div></div>`
+    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>Un dépôt débloque 72 h d’accès</span></div></div>`
     : isImage
       ? `<div class="resource-cover"><img class="resource-preview-image" src="${escapeHtml(resource.previewUrl)}" alt="Aperçu de ${title}" loading="lazy"><span class="file-type">${fileType}</span></div>`
-      : `<div class="resource-cover"><iframe class="resource-preview-frame" src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`;
+      : isPdf
+        ? `<div class="resource-cover"><iframe class="resource-preview-frame" src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`
+        : `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Fichier à télécharger</span></div>`;
   const downloadAction = requiresSignIn
     ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
     : locked
@@ -125,7 +128,7 @@ async function updateFilterOptions() {
   setOptions(filters.year, "Toutes les années académiques", academicYears, selected.academicYear);
   setOptions(filters.semester, "Tous les semestres", data.semesters, selected.semester);
   setOptions(filters.module, "Tous les modules", data.modules, selected.module);
-  setOptions(filters.type, "Tous les types de documents", data.documentTypes, selected.documentType, { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" });
+  setOptions(filters.type, "Tous les types de documents", data.documentTypes, selected.documentType, { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction", Other: "Autre" });
   setOptions(filters.examType, "Tous les types d’examen", data.examTypes, selected.examType, { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
   document.querySelector("#library-year-wrap").hidden = selected.category !== "Exams";
   document.querySelector("#library-exam-wrap").hidden = selected.category !== "Exams";
@@ -134,6 +137,9 @@ async function updateFilterOptions() {
 
 async function loadResources() {
   const params = new URLSearchParams();
+  if (["1", "true"].includes((queryParams.get("studentContributions") || "").toLowerCase())) {
+    params.set("studentContributions", "1");
+  }
   Object.entries(selectedFilters()).forEach(([key, value]) => {
     if (value) params.set(key, value);
   });
@@ -169,7 +175,7 @@ async function initialize() {
     const [levelsData, yearsData] = await Promise.all([apiJson("/api/levels"), apiJson("/api/academic-years")]);
     academicYears = yearsData.academicYears;
     setOptions(filters.level, "Tous les niveaux académiques", levelsData.levels || LEVELS, queryParams.get("academicLevel") || "");
-    setOptions(filters.category, "Toutes les catégories", ["Exams", "Courses", "TD & TP"], queryParams.get("category") || "", { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP" });
+    setOptions(filters.category, "Toutes les catégories", ["Exams", "Courses", "TD & TP", "Others"], queryParams.get("category") || "", { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" });
     document.querySelector("#library-search").value = searchTerm;
     for (const [parameter, key] of [["major", "major"], ["academicYear", "year"], ["semester", "semester"], ["module", "module"], ["documentType", "type"], ["examType", "examType"]]) {
       if (queryParams.has(parameter)) filters[key].dataset.initialValue = queryParams.get(parameter);
