@@ -613,6 +613,41 @@ class MaBiblioApiTests(unittest.TestCase):
             datetime.now(timezone.utc) + timedelta(days=2, hours=23),
         )
 
+    def test_admin_can_publish_the_same_file_twice_regardless_of_type(self):
+        duplicate_files = [
+            ("same-notes.pdf", self.make_pdf()),
+            ("same-notes.docx", b"duplicate document bytes"),
+        ]
+        published_ids = []
+        for filename, file_data in duplicate_files:
+            for _ in range(2):
+                response = self.admin_client.post(
+                    "/api/admin/resources",
+                    data={
+                        "title": "Repeated publication",
+                        "academicLevel": "Licence",
+                        "major": "Computer Science",
+                        "category": "Courses",
+                        "academicYear": "2025–2026",
+                        "semester": "S1",
+                        "module": "Linear Algebra",
+                        "documentType": "Course",
+                        "file": (io.BytesIO(file_data), filename),
+                    },
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(response.status_code, 201)
+                published_ids.extend(response.get_json()["resourceIds"])
+
+        published = self.client.get(
+            "/api/resources?category=Courses&limit=100"
+        ).get_json()
+        self.assertEqual(published["total"], 4)
+        self.assertEqual(
+            {resource["id"] for resource in published["resources"]},
+            set(published_ids),
+        )
+
     def test_admin_bulk_uploads_pdfs_and_images_across_selected_majors(self):
         with campus_app.connect_db() as connection:
             connection.execute(
@@ -885,22 +920,29 @@ class MaBiblioApiTests(unittest.TestCase):
         role = self.client.get("/api/admin/session").get_json()
         self.assertEqual(role["role"], "publisher")
 
+        publisher_pdf = self.make_pdf()
+        publisher_upload = {
+            "title": "Publisher document",
+            "academicLevel": "Licence",
+            "major": "Computer Science",
+            "category": "Courses",
+            "academicYear": "2025–2026",
+            "semester": "S1",
+            "module": "Linear Algebra",
+            "documentType": "Course",
+        }
         upload = self.client.post(
             "/api/admin/resources",
-            data={
-                "title": "Publisher document",
-                "academicLevel": "Licence",
-                "major": "Computer Science",
-                "category": "Courses",
-                "academicYear": "2025–2026",
-                "semester": "S1",
-                "module": "Linear Algebra",
-                "documentType": "Course",
-                "file": (io.BytesIO(self.make_pdf()), "publisher-notes.pdf"),
-            },
+            data={**publisher_upload, "file": (io.BytesIO(publisher_pdf), "publisher-notes.pdf")},
             content_type="multipart/form-data",
         )
         self.assertEqual(upload.status_code, 201)
+        duplicate = self.client.post(
+            "/api/admin/resources",
+            data={**publisher_upload, "file": (io.BytesIO(publisher_pdf), "publisher-notes.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(duplicate.status_code, 400)
         self.assertEqual(self.client.get("/api/admin/resources").status_code, 401)
         self.assertEqual(self.client.get("/api/admin/students").status_code, 401)
         self.assertEqual(

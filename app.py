@@ -615,7 +615,7 @@ def normalize_category(value):
 
 def resource_group_key_sql(alias=""):
     prefix = f"{alias}." if alias else ""
-    return f"COALESCE({prefix}file_sha256, {prefix}file_path, 'resource:' || {prefix}id)"
+    return f"COALESCE({prefix}file_path, 'resource:' || {prefix}id)"
 
 
 def serialize_resource(row, include_status=False):
@@ -1462,6 +1462,7 @@ def admin_upload_resource():
     error = require_publisher_response()
     if error:
         return error
+    is_administrator = session.get("admin_role") == "administrator"
     stored_paths = []
     try:
         selected_majors = list(dict.fromkeys(
@@ -1504,19 +1505,20 @@ def admin_upload_resource():
                 stored_paths.append(file_path)
                 file_size = (UPLOAD_DIR / file_path).stat().st_size
                 base_title = values["title"].strip() or Path(file_name).stem
-                backfill_matching_file_hashes(connection, file_size)
-                duplicate = connection.execute(
-                    """
-                    SELECT id FROM resources
-                    WHERE file_sha256 = ?
-                    LIMIT 1
-                    """,
-                    (file_sha256,),
-                ).fetchone()
-                if duplicate:
-                    raise ValueError(
-                        f"Un fichier identique à {file_name} existe déjà sur le site."
-                    )
+                if not is_administrator:
+                    backfill_matching_file_hashes(connection, file_size)
+                    duplicate = connection.execute(
+                        """
+                        SELECT id FROM resources
+                        WHERE file_sha256 = ?
+                        LIMIT 1
+                        """,
+                        (file_sha256,),
+                    ).fetchone()
+                    if duplicate:
+                        raise ValueError(
+                            f"Un fichier identique à {file_name} existe déjà sur le site."
+                        )
                 for major in selected_majors:
                     known_major = connection.execute(
                         "SELECT 1 FROM majors WHERE academic_level = ? AND name = ?",
