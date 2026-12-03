@@ -28,6 +28,8 @@ const uploadForm = document.querySelector("#upload-form");
 const uploadStatus = document.querySelector("#upload-status");
 const uploadLevel = document.querySelector("#upload-level");
 const uploadMajorOptions = document.querySelector("#upload-major-options");
+const uploadMajorList = document.querySelector("#upload-major-list");
+const uploadGeneralDocument = document.querySelector("#upload-general-document");
 const uploadYear = document.querySelector("#upload-year");
 const uploadCategory = document.querySelector("#upload-category");
 const uploadModule = document.querySelector("#upload-module");
@@ -214,28 +216,19 @@ function documentCard(resource) {
   const details = `/resource.html?id=${encodeURIComponent(resource.id)}`;
   const locked = Boolean(resource.downloadLocked);
   const requiresSignIn = Boolean(resource.requiresSignIn);
-  const preview = escapeHtml(resource.previewUrl || "");
   const download = escapeHtml(resource.downloadUrl || "");
   const correctionLink = resource.hasCorrection && !locked && !requiresSignIn
     ? `<a class="resource-correction" href="${escapeHtml(resource.correctionDownloadUrl)}" download>Correction</a>`
     : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
-  const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
-  const isPdf = fileType === "PDF";
-  const cover = locked
-    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>Un dépôt débloque 72 h d’accès</span></div></div>`
-    : isImage
-      ? `<div class="resource-cover"><img class="resource-preview-image" src="${preview}" alt="Aperçu de ${title}" loading="lazy"><span class="file-type">${fileType}</span></div>`
-      : isPdf
-        ? `<div class="resource-cover"><iframe class="resource-preview-frame" src="${preview}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`
-        : `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Fichier à télécharger</span></div>`;
-  const downloadAction = requiresSignIn
-    ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
-    : locked
-    ? `<a class="resource-download" href="/#upload" aria-label="Débloquer le téléchargement de ${title}">Débloquer</a>`
+  const cover = `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Téléchargement uniquement</span></div>`;
+  const downloadAction = locked
+    ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
+    : requiresSignIn
+      ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
     : `<a class="resource-download" href="${download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
-    <a class="resource-detail-link" href="${details}" aria-label="Voir ${title}">
+    <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
       ${cover}
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
@@ -247,7 +240,7 @@ function documentCard(resource) {
     <div class="resource-card-footer">
       <span class="resource-stat" aria-label="${formatCount(resource.viewerCount)} ${resource.viewerCount === 1 ? "vue" : "vues"}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10s2.8-5 8-5 8 5 8 5-2.8 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2.2"/></svg>${formatCount(resource.viewerCount)}</span>
       <span class="resource-stat" aria-label="${formatCount(resource.downloadCount)} ${resource.downloadCount === 1 ? "téléchargement" : "téléchargements"}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10m0 0 3.5-3.5M10 12.5 6.5 9M3.5 13v3.5h13V13"/></svg>${formatCount(resource.downloadCount)}</span>
-      <a class="resource-view" href="${details}" aria-label="Voir le document ${title}">Voir</a>
+      <a class="resource-view" href="${details}" aria-label="Détails du document ${title}">Détails</a>
       ${correctionLink}${downloadAction}
     </div>
   </article>`;
@@ -514,6 +507,13 @@ async function loadAcademicOptions() {
 async function updateUploadMajors() {
   const requestId = ++uploadMajorRequest;
   const level = uploadLevel.value;
+  if (uploadGeneralDocument.checked) {
+    uploadMajorList.disabled = true;
+    uploadMajorOptions.innerHTML = '<p class="upload-major-placeholder">Document général : aucune filière sélectionnée.</p>';
+    await updateUploadModules();
+    return;
+  }
+  uploadMajorList.disabled = false;
   uploadMajorOptions.innerHTML = '<p class="upload-major-placeholder">Chargement des filières…</p>';
   if (!level) {
     uploadMajorOptions.innerHTML = '<p class="upload-major-placeholder">Sélectionnez d’abord un niveau académique.</p>';
@@ -540,6 +540,15 @@ async function updateUploadMajors() {
 
 async function updateUploadModules() {
   const requestId = ++uploadModuleRequest;
+  if (uploadGeneralDocument.checked) {
+    uploadNewModuleWrap.hidden = true;
+    uploadNewModule.required = false;
+    uploadNewModule.value = "";
+    uploadModule.required = false;
+    uploadModule.replaceChildren(new Option("Aucun module pour un document général", ""));
+    uploadModule.disabled = true;
+    return;
+  }
   const selectedMajors = [...uploadMajorOptions.querySelectorAll('input[name="majors"]:checked')]
     .map((input) => input.value);
   uploadNewModuleWrap.hidden = true;
@@ -600,11 +609,11 @@ function updateUploadCategoryFields() {
 async function submitUpload(event) {
   event.preventDefault();
   const submitButton = uploadForm.querySelector("button[type='submit']");
-  if (!uploadForm.querySelector('input[name="majors"]:checked')) {
+  if (!uploadGeneralDocument.checked && !uploadForm.querySelector('input[name="majors"]:checked')) {
     uploadStatus.textContent = "Sélectionnez au moins une filière.";
     return;
   }
-  if (uploadModule.value === "__new__" && !uploadNewModule.value.trim()) {
+  if (!uploadGeneralDocument.checked && uploadModule.value === "__new__" && !uploadNewModule.value.trim()) {
     uploadStatus.textContent = "Saisissez le nom du premier module de cette filière.";
     return;
   }
@@ -654,15 +663,24 @@ document.querySelectorAll("[data-edit-step]").forEach((button) => {
 document.querySelector("#search-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const query = document.querySelector("#resource-search").value.trim();
+  const button = event.currentTarget.querySelector(".search-button");
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.querySelector(".search-button-label").textContent = "Recherche…";
+  button.querySelector(".loading-spinner").hidden = false;
   window.location.href = `/library.html${query ? `?search=${encodeURIComponent(query)}` : ""}`;
 });
 document.querySelectorAll("[data-search]").forEach((button) => {
   button.addEventListener("click", () => {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.innerHTML = '<span class="loading-spinner" aria-hidden="true"></span> Recherche…';
     window.location.href = `/library.html?search=${encodeURIComponent(button.dataset.search)}`;
   });
 });
 
 uploadLevel.addEventListener("change", updateUploadMajors);
+uploadGeneralDocument.addEventListener("change", updateUploadMajors);
 uploadMajorOptions.addEventListener("change", updateUploadModules);
 uploadCategory.addEventListener("change", updateUploadCategoryFields);
 uploadForm.addEventListener("submit", submitUpload);

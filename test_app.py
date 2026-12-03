@@ -13,17 +13,25 @@ import app as campus_app
 
 
 class MaBiblioApiTests(unittest.TestCase):
+    def test_session_secret_is_stable_without_an_environment_override(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            instance_directory = Path(temporary_directory)
+            with patch.dict(os.environ, {"MABIBLIO_SESSION_SECRET": ""}):
+                first_secret = campus_app.load_session_secret(instance_directory)
+                second_secret = campus_app.load_session_secret(instance_directory)
+
+        self.assertEqual(first_secret, second_secret)
+        self.assertEqual(len(first_secret), 64)
+
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.original_database = campus_app.DATABASE_PATH
         self.original_uploads = campus_app.UPLOAD_DIR
         self.original_admin_email = os.environ.get("MABIBLIO_ADMIN_EMAIL")
         self.original_admin_token = os.environ.get("MABIBLIO_ADMIN_TOKEN")
-        self.original_legacy_admin_token = os.environ.get("MABIBLIO_ADMIN_TOKEN")
         self.original_public_url = os.environ.get("MABIBLIO_PUBLIC_URL")
         os.environ.pop("MABIBLIO_PUBLIC_URL", None)
         os.environ["MABIBLIO_ADMIN_EMAIL"] = "admin@example.com"
-        os.environ.pop("MABIBLIO_ADMIN_TOKEN", None)
         os.environ.pop("MABIBLIO_ADMIN_TOKEN", None)
         campus_app.DATABASE_PATH = Path(self.temporary_directory.name) / "test.sqlite3"
         campus_app.UPLOAD_DIR = Path(self.temporary_directory.name) / "uploads"
@@ -67,10 +75,6 @@ class MaBiblioApiTests(unittest.TestCase):
             os.environ.pop("MABIBLIO_ADMIN_TOKEN", None)
         else:
             os.environ["MABIBLIO_ADMIN_TOKEN"] = self.original_admin_token
-        if self.original_legacy_admin_token is None:
-            os.environ.pop("MABIBLIO_ADMIN_TOKEN", None)
-        else:
-            os.environ["MABIBLIO_ADMIN_TOKEN"] = self.original_legacy_admin_token
         if self.original_public_url is None:
             os.environ.pop("MABIBLIO_PUBLIC_URL", None)
         else:
@@ -87,6 +91,17 @@ class MaBiblioApiTests(unittest.TestCase):
         output = io.BytesIO()
         writer.write(output)
         return output.getvalue()
+
+    def test_student_login_sets_a_persistent_session_cookie(self):
+        response = self.client.post(
+            "/api/student/session",
+            json={"email": "admin@example.com", "password": "secure-student-password"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Expires=", response.headers["Set-Cookie"])
+        self.assertIn("SameSite=Lax", response.headers["Set-Cookie"])
+        self.assertTrue(self.client.get("/api/student/account").get_json()["authenticated"])
 
     def create_verified_student(self, email="student@example.com"):
         now = datetime.now(timezone.utc).isoformat()
@@ -781,6 +796,60 @@ class MaBiblioApiTests(unittest.TestCase):
             content_type="multipart/form-data",
         )
         self.assertEqual(first_module.status_code, 201)
+
+    def test_student_can_share_and_search_a_general_document_without_major_or_module(self):
+        self.create_verified_student()
+
+        upload = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Campus orientation guide",
+                "academicLevel": "Licence",
+                "generalDocument": "1",
+                "category": "Others",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "documentType": "Other",
+                "file": (io.BytesIO(self.make_pdf()), "orientation-guide.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(upload.status_code, 201, upload.get_json())
+        self.assertIn("sans filière ni module", upload.get_json()["message"])
+        self.assertEqual(upload.get_json()["placementCount"], 1)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        shared_documents = self.client.get(
+            "/api/resources?studentContributions=1&limit=100"
+        ).get_json()
+        self.assertEqual(shared_documents["total"], 1)
+        self.assertEqual(shared_documents["resources"][0]["id"], resource_id)
+
+        edit = self.admin_client.put(
+            f"/api/admin/resources/{resource_id}/metadata",
+            json={
+                "title": "Campus orientation guide",
+                "academicLevel": "Licence",
+                "majors": [],
+                "category": "Others",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "",
+                "documentType": "Other",
+                "examType": "",
+            },
+        )
+        self.assertEqual(edit.status_code, 200, edit.get_json())
+
+        results = self.client.get(
+            "/api/resources?studentContributions=1&search=orientation&limit=100"
+        ).get_json()
+        self.assertEqual(results["total"], 1)
+        self.assertEqual(results["resources"][0]["id"], resource_id)
+        self.assertEqual(results["resources"][0]["major"], "")
+        self.assertEqual(results["resources"][0]["module"], "")
 
     def test_student_categories_keep_their_sections_and_others_go_to_student_documents(self):
         self.create_verified_student()

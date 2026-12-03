@@ -1,11 +1,4 @@
 {
     "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
-    "python-envs.defaultEnvManager": "ms-python.python",
-    "python-envs.pythonProjects": [
-        {
-            "path": "",
-            "envManager": "ms-python.python",
-            "packagesManager": "ms-python.python"
-        }
-    ]
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
 }

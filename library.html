@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
   <script src="/activity.js" defer></script>
+  <script src="/download-access.js" defer></script>
   <script src="/library.js" defer></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
           <button class="button button-primary library-apply" type="submit">Appliquer les filtres</button>
         </form>
         <div class="carousel-heading library-heading"><span class="gallery-count" id="library-count">Chargement des documents approuvés…</span><div class="carousel-controls"><button class="carousel-arrow" id="library-scroll-prev" type="button" aria-label="Faire défiler vers la gauche" disabled>←</button><button class="carousel-arrow" id="library-scroll-next" type="button" aria-label="Faire défiler vers la droite" disabled>→</button></div></div>
+        <p class="library-loading" id="library-loading" role="status" aria-live="polite" hidden><span class="loading-spinner" aria-hidden="true"></span>Recherche des documents…</p>
         <div class="carousel-viewport" id="library-carousel" tabindex="0" aria-label="Bibliothèque de documents"><div class="carousel-track" id="library-track"></div></div>
         <p class="empty-state" id="library-empty" hidden>Aucun document approuvé ne correspond à ces filtres.</p>
         <p class="resource-error" id="library-error" role="status" hidden></p>
@@ -46,6 +48,15 @@
       </div>
     </section>
   </main>
+  <dialog class="download-access-dialog" id="download-access-dialog" aria-labelledby="download-access-title">
+    <div class="download-access-content">
+      <button class="download-access-close" type="button" aria-label="Fermer">×</button>
+      <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
+      <h2 id="download-access-title">Partagez un document pour télécharger</h2>
+      <p>Connectez-vous puis partagez un document : vous pourrez télécharger les documents pendant 3 jours.</p>
+      <a class="button button-primary" href="/#upload">Partager un document</a>
+    </div>
+  </dialog>
   <footer class="site-footer">  <div class="container footer-inner"><a class="brand footer-brand" href="/">Ma<span class="brand-accent">Biblio</span></a><p>Apprendre et partager, ensemble.</p></div></footer>
 </body>
 </html>

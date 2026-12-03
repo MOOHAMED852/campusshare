@@ -17,6 +17,8 @@ $env:MABIBLIO_SESSION_SECRET = "replace-with-a-different-long-random-secret"
 
 Open `http://127.0.0.1:8000`. Keep the server running while using the site. Sign in through the normal student login using the verified account whose email matches `MABIBLIO_ADMIN_EMAIL`, then open `/admin.html` to manage documents and student accounts. No separate administrator password is used. These environment variables apply only to the current PowerShell session.
 
+The session secret must stay the same across server restarts and workers. Set a strong `MABIBLIO_SESSION_SECRET` and keep using that same value, or let MaBiblio generate one in the ignored `instance/.session-secret` file. Do not delete that file while users have active sessions. Student sessions persist for 30 days and refresh while the student uses the site.
+
 The admin dashboard also lists student accounts, verified-email status, recent sign-ins, document download events, approximate active time, and an online indicator based on activity in the last two minutes. Active time is estimated from visible-site heartbeats, not exact attention tracking. Activity events are automatically deleted after 180 days. Passwords and IP addresses are not included in the activity dashboard.
 
 The configured administrator can grant a verified student the limited “responsable” role from the student list. Responsible users can publish official documents but cannot manage accounts or roles, review/delete resources, or change majors and academic years. They sign in with their normal student account and reopen `/admin.html` after the role is granted. The administrator can remove this access from the same student list.

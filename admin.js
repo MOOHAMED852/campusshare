@@ -116,6 +116,7 @@ function lockDashboard() {
 function renderAdminResource(resource) {
   const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" };
   const examTypeLabels = { "Normal Session": "Session normale", Rattrapage: "Rattrapage" };
+  const resourceMajors = (resource.majors || [resource.major]).filter(Boolean);
   const path = [resource.academicLevel, resource.major, categoryLabels[resource.category] || resource.category, resource.academicYear, resource.semester, resource.module, examTypeLabels[resource.examType] || resource.examType]
     .filter(Boolean).map(escapeHtml).join(" · ");
   const status = escapeHtml(resource.status);
@@ -134,7 +135,7 @@ function renderAdminResource(resource) {
       <form class="admin-metadata-form" data-id="${resource.id}" hidden>
         <label>Titre<input name="title" maxlength="180" value="${escapeHtml(resource.title)}" required></label>
         <label>Niveau académique<select name="academicLevel" required>${levels.map((level) => `<option value="${escapeHtml(level)}" ${level === resource.academicLevel ? "selected" : ""}>${escapeHtml(level)}</option>`).join("")}</select></label>
-        <fieldset><legend>Filières</legend><div class="admin-metadata-major-options">${(resource.majors || [resource.major]).map((major) => `
+        <fieldset><legend>Filières</legend><p class="admin-metadata-general-hint">Laissez toutes les filières décochées pour un document général, sans filière ni module.</p><div class="admin-metadata-major-options">${resourceMajors.map((major) => `
           <label class="admin-metadata-major-option"><input type="checkbox" name="majors" value="${escapeHtml(major)}" checked><span>${escapeHtml(major)}</span></label>
         `).join("")}</div></fieldset>
         <label>Catégorie<select name="category" required>
@@ -145,7 +146,7 @@ function renderAdminResource(resource) {
         </select></label>
         <label>Année académique<input name="academicYear" value="${escapeHtml(resource.academicYear)}" pattern="\\d{4}[–-]\\d{4}" required></label>
         <label>Semestre<select name="semester" required>${Array.from({ length: 10 }, (_, index) => `S${index + 1}`).map((semester) => `<option value="${semester}" ${semester === resource.semester ? "selected" : ""}>${semester}</option>`).join("")}</select></label>
-        <label>Module<input name="module" maxlength="120" value="${escapeHtml(resource.module)}" required></label>
+        <label>Module (facultatif sans filière)<input name="module" maxlength="120" value="${escapeHtml(resource.module)}" ${resourceMajors.length ? "required" : ""}></label>
         <label>Type de document<select name="documentType" required>${({
           Exams: ["Exam"],
           Courses: ["Course"],
@@ -184,6 +185,13 @@ async function updateMetadataMajorOptions(form) {
         </label>
       `).join("")
     : "<p>Aucune filière disponible pour ce niveau.</p>";
+  updateMetadataGeneralFields(form);
+}
+
+function updateMetadataGeneralFields(form) {
+  const hasSelectedMajor = Boolean(form.querySelector('input[name="majors"]:checked'));
+  form.elements.module.required = hasSelectedMajor;
+  if (!hasSelectedMajor) form.elements.module.value = "";
 }
 
 function updateMetadataDocumentTypes(form) {
@@ -432,6 +440,7 @@ resourcesPanel.addEventListener("click", async (event) => {
     if (!form.hidden) {
       try {
         await updateMetadataMajorOptions(form);
+        updateMetadataGeneralFields(form);
         updateMetadataDocumentTypes(form);
       } catch (error) {
         showError(error.message);
@@ -465,6 +474,7 @@ resourcesPanel.addEventListener("submit", async (event) => {
     const payload = Object.fromEntries(new FormData(metadataForm));
     payload.majors = [...metadataForm.querySelectorAll('input[name="majors"]:checked')]
       .map((input) => input.value);
+    payload.generalDocument = payload.majors.length === 0;
     button.disabled = true;
     try {
       await adminRequest(`/api/admin/resources/${metadataForm.dataset.id}/metadata`, {
@@ -501,6 +511,7 @@ resourcesPanel.addEventListener("change", async (event) => {
   if (!form) return;
   try {
     if (event.target.name === "academicLevel") await updateMetadataMajorOptions(form);
+    if (event.target.name === "majors") updateMetadataGeneralFields(form);
     if (event.target.name === "category") updateMetadataDocumentTypes(form);
   } catch (error) {
     showError(error.message);

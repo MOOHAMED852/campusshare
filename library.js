@@ -66,22 +66,14 @@ function resourceCard(resource) {
     ? `<a class="resource-correction" href="${escapeHtml(resource.correctionDownloadUrl)}" download>Correction</a>`
     : "";
   const fileType = String(resource.fileType || "PDF").toUpperCase();
-  const isImage = fileType === "PNG" || fileType === "JPG" || fileType === "JPEG";
-  const isPdf = fileType === "PDF";
-  const cover = locked
-    ? `<div class="resource-cover resource-locked-cover"><div><strong>Document verrouillé</strong><span>Un dépôt débloque 72 h d’accès</span></div></div>`
-    : isImage
-      ? `<div class="resource-cover"><img class="resource-preview-image" src="${escapeHtml(resource.previewUrl)}" alt="Aperçu de ${title}" loading="lazy"><span class="file-type">${fileType}</span></div>`
-      : isPdf
-        ? `<div class="resource-cover"><iframe class="resource-preview-frame" src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu PDF : ${title}" loading="lazy" tabindex="-1"></iframe><span class="file-type">PDF</span></div>`
-        : `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Fichier à télécharger</span></div>`;
-  const downloadAction = requiresSignIn
-    ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
-    : locked
-    ? `<a class="resource-download" href="/#upload" aria-label="Débloquer le téléchargement de ${title}">Débloquer</a>`
+  const cover = `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Téléchargement uniquement</span></div>`;
+  const downloadAction = locked
+    ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
+    : requiresSignIn
+      ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
     : `<a class="resource-download" href="${escapeHtml(resource.downloadUrl)}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
-    <a class="resource-detail-link" href="/resource.html?id=${encodeURIComponent(resource.id)}" aria-label="Voir ${title}">
+    <a class="resource-detail-link" href="/resource.html?id=${encodeURIComponent(resource.id)}" aria-label="Détails de ${title}">
       ${cover}
       <div class="resource-info"><div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div><h3>${title}</h3><p class="resource-academic-path">${path}</p>${resource.examType ? `<p class="resource-module">${escapeHtml(resource.examType === "Normal Session" ? "Session normale" : "Rattrapage")}</p>` : ""}</div>
     </a>
@@ -136,6 +128,7 @@ async function updateFilterOptions() {
 }
 
 async function loadResources() {
+  setLibraryLoading(true);
   const params = new URLSearchParams();
   if (["1", "true"].includes((queryParams.get("studentContributions") || "").toLowerCase())) {
     params.set("studentContributions", "1");
@@ -146,31 +139,52 @@ async function loadResources() {
   if (searchTerm) params.set("search", searchTerm);
   params.set("limit", "8");
   params.set("offset", String(currentPage * 8));
-  const result = await apiJson(`/api/resources?${params}`);
-  total = result.total;
-  track.innerHTML = result.resources.map(resourceCard).join("");
-  document.querySelector("#library-count").textContent = `${total} document${total === 1 ? "" : "s"} approuvé${total === 1 ? "" : "s"}`;
-  document.querySelector("#library-empty").hidden = total > 0;
-  document.querySelector("#library-page-status").textContent = total
-    ? `Page ${currentPage + 1} · Affichage ${currentPage * 8 + 1}–${Math.min(currentPage * 8 + result.resources.length, total)} sur ${total}`
-    : "";
-  setPageArrows();
-  viewport.scrollTo({ left: 0, behavior: "smooth" });
-  requestAnimationFrame(updateScrollArrows);
+  try {
+    const result = await apiJson(`/api/resources?${params}`);
+    total = result.total;
+    track.innerHTML = result.resources.map(resourceCard).join("");
+    document.querySelector("#library-count").textContent = `${total} document${total === 1 ? "" : "s"} approuvé${total === 1 ? "" : "s"}`;
+    document.querySelector("#library-empty").hidden = total > 0;
+    document.querySelector("#library-page-status").textContent = total
+      ? `Page ${currentPage + 1} · Affichage ${currentPage * 8 + 1}–${Math.min(currentPage * 8 + result.resources.length, total)} sur ${total}`
+      : "";
+    setPageArrows();
+    viewport.scrollTo({ left: 0, behavior: "smooth" });
+    requestAnimationFrame(updateScrollArrows);
+  } finally {
+    setLibraryLoading(false);
+  }
+}
+
+function setLibraryLoading(loading) {
+  const indicator = document.querySelector("#library-loading");
+  indicator.hidden = !loading;
+  indicator.replaceChildren();
+  if (loading) {
+    const spinner = document.createElement("span");
+    spinner.className = "loading-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    indicator.append(spinner, document.createTextNode(" Recherche des documents…"));
+  }
+  viewport.setAttribute("aria-busy", String(loading));
 }
 
 async function refresh() {
   document.querySelector("#library-error").hidden = true;
+  setLibraryLoading(true);
   try {
     await updateFilterOptions();
     await loadResources();
   } catch (error) {
     document.querySelector("#library-error").textContent = `Impossible de charger la bibliothèque : ${error.message}`;
     document.querySelector("#library-error").hidden = false;
+  } finally {
+    setLibraryLoading(false);
   }
 }
 
 async function initialize() {
+  setLibraryLoading(true);
   try {
     const [levelsData, yearsData] = await Promise.all([apiJson("/api/levels"), apiJson("/api/academic-years")]);
     academicYears = yearsData.academicYears;
@@ -192,6 +206,8 @@ async function initialize() {
   } catch (error) {
     document.querySelector("#library-error").textContent = `Impossible de charger la bibliothèque : ${error.message}`;
     document.querySelector("#library-error").hidden = false;
+  } finally {
+    setLibraryLoading(false);
   }
 }
 

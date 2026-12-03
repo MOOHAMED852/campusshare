@@ -5,6 +5,7 @@ import re
 import secrets
 import smtplib
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -54,20 +55,71 @@ ALLOWED_PAGES = {
     "admin.html",
     "style.css",
     "script.js",
+    "download-access.js",
     "resource-details.js",
     "library.js",
     "admin.js",
     "activity.js",
 }
 
-app = Flask(__name__, static_folder=None)
-app.secret_key = os.environ.get("MABIBLIO_SESSION_SECRET") or secrets.token_hex(32)
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
-app.config["SESSION_COOKIE_SECURE"] = os.environ.get("MABIBLIO_HTTPS") == "1"
-app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+
+def load_session_secret(instance_dir):
+    configured_secret = os.environ.get("MABIBLIO_SESSION_SECRET", "").strip()
+    if configured_secret:
+        return configured_secret
+
+    instance_dir.mkdir(parents=True, exist_ok=True)
+    secret_path = instance_dir / ".session-secret"
+    try:
+        secret = secret_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        secret = secrets.token_urlsafe(48)
+        try:
+            file_descriptor = os.open(
+                secret_path,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o600,
+            )
+        except FileExistsError:
+            for _ in range(100):
+                try:
+                    secret = secret_path.read_text(encoding="utf-8").strip()
+                except FileNotFoundError:
+                    continue
+                if secret:
+                    break
+                time.sleep(0.01)
+            else:
+                raise RuntimeError("The persisted Flask session secret could not be read.")
+        else:
+            with os.fdopen(file_descriptor, "w", encoding="utf-8") as secret_file:
+                secret_file.write(secret)
+
+    if not secret:
+        for _ in range(100):
+            try:
+                secret = secret_path.read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                continue
+            if secret:
+                break
+            time.sleep(0.01)
+
+    if not secret:
+        raise RuntimeError("The persisted Flask session secret is empty.")
+    return secret
+
+
 INSTANCE_DIR.mkdir(exist_ok=True)
 UPLOAD_DIR.mkdir(exist_ok=True)
+app = Flask(__name__, static_folder=None)
+app.secret_key = load_session_secret(INSTANCE_DIR)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("MABIBLIO_HTTPS") == "1"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
+app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 
 
 def normalized_filename(filename):
@@ -791,6 +843,7 @@ def validate_resource_form(form):
     level = form.get("academicLevel", "").strip()
     major_values = form.getlist("majors") if hasattr(form, "getlist") else []
     major = form.get("major", "").strip() or next(iter(major_values), "").strip()
+    general_document = form.get("generalDocument", "").strip().lower() in ("1", "true", "on")
     category = normalize_category(form.get("category"))
     year = form.get("academicYear", "").strip()
     semester = form.get("semester", "").strip()
@@ -804,15 +857,19 @@ def validate_resource_form(form):
         raise ValueError("Saisissez un titre de document (180 caractères maximum).")
     if level not in LEVELS:
         raise ValueError("Sélectionnez un niveau académique valide.")
-    if not major or len(major) > 120:
-        raise ValueError("Sélectionnez ou saisissez une filière valide.")
-    with connect_db() as connection:
-        known_major = connection.execute(
-            "SELECT 1 FROM majors WHERE academic_level = ? AND name = ?",
-            (level, major),
-        ).fetchone()
-    if not known_major:
-        raise ValueError("Sélectionnez une filière configurée par l’administrateur pour ce niveau.")
+    if general_document:
+        if major or module:
+            raise ValueError("Un document général ne peut pas être associé à une filière ou un module.")
+    else:
+        if not major or len(major) > 120:
+            raise ValueError("Sélectionnez ou saisissez une filière valide.")
+        with connect_db() as connection:
+            known_major = connection.execute(
+                "SELECT 1 FROM majors WHERE academic_level = ? AND name = ?",
+                (level, major),
+            ).fetchone()
+        if not known_major:
+            raise ValueError("Sélectionnez une filière configurée par l’administrateur pour ce niveau.")
     if not category:
         raise ValueError("Sélectionnez Examens, Cours, TD & TP ou Autres.")
     if not re.fullmatch(r"\d{4}[–-]\d{4}", year):
@@ -826,7 +883,7 @@ def validate_resource_form(form):
         raise ValueError("Sélectionnez une année académique configurée par l’administrateur.")
     if semester not in SEMESTERS:
         raise ValueError("Sélectionnez un semestre valide.")
-    if not module or len(module) > 120:
+    if not general_document and (not module or len(module) > 120):
         raise ValueError("Sélectionnez ou saisissez un module (120 caractères maximum).")
     if document_type not in DOCUMENT_TYPES[category]:
         raise ValueError("Sélectionnez un type de document valide pour la catégorie choisie.")
@@ -839,6 +896,7 @@ def validate_resource_form(form):
         "title": title,
         "academic_level": level,
         "major": major,
+        "general_document": general_document,
         "category": category,
         "academic_year": year.replace("-", "–"),
         "semester": semester,
@@ -1126,6 +1184,7 @@ def create_student_session():
     if not student["email_verified_at"]:
         return api_error("Vérifiez votre adresse e-mail avant de vous connecter.", 403)
     session.clear()
+    session.permanent = True
     session["student_id"] = student["id"]
     admin_email = os.environ.get("MABIBLIO_ADMIN_EMAIL", "").strip().lower()
     if admin_email and student["email"].strip().lower() == admin_email:
@@ -1293,14 +1352,18 @@ def upload_resource():
             for major in request.form.getlist("majors")
             if major.strip()
         ))
+        general_document = request.form.get("generalDocument", "").strip().lower() in ("1", "true", "on")
+        if general_document and selected_majors:
+            return api_error("Retirez les filières sélectionnées pour envoyer un document général.")
         if not selected_majors:
             major = request.form.get("major", "").strip()
             selected_majors = [major] if major else []
-        if not selected_majors:
+        if not selected_majors and not general_document:
             return api_error("Sélectionnez au moins une filière.")
         form = request.form.copy()
-        form["major"] = selected_majors[0]
+        form["major"] = selected_majors[0] if selected_majors else ""
         values = validate_resource_form(form)
+        resource_majors = [""] if general_document else selected_majors
         correction_file = request.files.get("correction")
         if correction_file and correction_file.filename and values["category"] != "Exams":
             return api_error("Une correction PDF supplémentaire n’est acceptée que pour les examens.")
@@ -1324,22 +1387,23 @@ def upload_resource():
                     ).fetchone()
                     if not known_major:
                         raise ValueError("Sélectionnez uniquement des filières configurées pour ce niveau.")
-                placeholders = ",".join("?" for _ in selected_majors)
-                existing_modules = {
-                    row["module"]
-                    for row in connection.execute(
-                        f"""
-                        SELECT DISTINCT module FROM resources
-                        WHERE status = 'approved' AND academic_level = ?
-                          AND major IN ({placeholders})
-                        """,
-                        (values["academic_level"], *selected_majors),
-                    ).fetchall()
-                }
-                if existing_modules and values["module"] not in existing_modules:
-                    raise ValueError("Choisissez un module existant dans les filières sélectionnées.")
+                if selected_majors:
+                    placeholders = ",".join("?" for _ in selected_majors)
+                    existing_modules = {
+                        row["module"]
+                        for row in connection.execute(
+                            f"""
+                            SELECT DISTINCT module FROM resources
+                            WHERE status = 'approved' AND academic_level = ?
+                              AND major IN ({placeholders})
+                            """,
+                            (values["academic_level"], *selected_majors),
+                        ).fetchall()
+                    }
+                    if existing_modules and values["module"] not in existing_modules:
+                        raise ValueError("Choisissez un module existant dans les filières sélectionnées.")
                 resource_ids = []
-                for major in selected_majors:
+                for major in resource_majors:
                     cursor = connection.execute(
                         """
                         INSERT INTO resources (
@@ -1370,9 +1434,13 @@ def upload_resource():
             raise
         return jsonify({
             "message": (
-                f"Document reçu pour {len(selected_majors)} filière(s). "
-                "Votre accès aux téléchargements est activé pendant 72 heures. "
-                "Le document reste privé jusqu’à son approbation par l’administrateur."
+                (
+                    "Document général reçu sans filière ni module. "
+                    if general_document
+                    else f"Document reçu pour {len(selected_majors)} filière(s). "
+                )
+                + "Votre accès aux téléchargements est activé pendant 72 heures. "
+                + "Le document reste privé jusqu’à son approbation par l’administrateur."
             ),
             "status": "pending",
             "id": resource_id,
@@ -1560,16 +1628,18 @@ def update_student_submission_metadata(resource_id):
 
     data = request.get_json(silent=True) or {}
     selected_majors = data.get("majors")
-    if not isinstance(selected_majors, list) or not selected_majors or any(
+    if not isinstance(selected_majors, list) or any(
         not isinstance(major, str) or not major.strip() for major in selected_majors
     ):
-        return api_error("Sélectionnez au moins une filière valide.")
+        return api_error("Les filières sélectionnées doivent être valides.")
     selected_majors = list(dict.fromkeys(major.strip() for major in selected_majors))
+    general_document = not selected_majors
 
     form = {
         "title": str(data.get("title", "")),
         "academicLevel": str(data.get("academicLevel", "")),
-        "major": selected_majors[0],
+        "major": selected_majors[0] if selected_majors else "",
+        "generalDocument": "1" if general_document else "",
         "category": str(data.get("category", "")),
         "academicYear": str(data.get("academicYear", "")),
         "semester": str(data.get("semester", "")),
@@ -1595,6 +1665,7 @@ def update_student_submission_metadata(resource_id):
         if resource["status"] not in ("pending", "approved"):
             return api_error("Les informations ne peuvent être modifiées que pour une soumission en attente ou approuvée.", 409)
 
+        resource_majors = [""] if general_document else selected_majors
         for major in selected_majors:
             known_major = connection.execute(
                 "SELECT 1 FROM majors WHERE academic_level = ? AND name = ?",
@@ -1612,7 +1683,7 @@ def update_student_submission_metadata(resource_id):
             rows_by_major.setdefault(existing["major"], []).append(existing["id"])
 
         kept_ids = []
-        for major in selected_majors:
+        for major in resource_majors:
             existing_ids = rows_by_major.get(major, [])
             if existing_ids:
                 kept_ids.append(existing_ids.pop(0))

@@ -3,6 +3,14 @@ const API_ENDPOINT = `${API_BASE}/api/resources`;
 const errorMessage = document.querySelector("#detail-error");
 const detail = document.querySelector("#resource-detail");
 
+document.querySelector("#detail-back").addEventListener("click", () => {
+  if (window.history.length > 1) {
+    window.history.back();
+  } else {
+    window.location.href = "/library.html";
+  }
+});
+
 function setMetadata(id, value) {
   document.querySelector(id).textContent = value || "Non renseigné";
 }
@@ -46,7 +54,7 @@ function showDemoResource() {
   const title = document.createElement("strong");
   title.textContent = "Aperçu du document";
   const note = document.createElement("span");
-  note.textContent = "Le fichier apparaîtra ici après approbation";
+  note.textContent = "Téléchargement uniquement";
   cover.append(badge, title, note);
   document.querySelector("#detail-preview").append(cover);
   document.querySelector("#detail-demo-note").textContent =
@@ -101,44 +109,32 @@ async function loadResource() {
       document.querySelector("#correction-downloads-row").hidden = false;
     }
 
-    const previewUrl = getSafeUrl(resource.previewUrl);
-    const previewType = String(resource.previewType || resource.fileType || "").toLowerCase();
     const preview = document.querySelector("#detail-preview");
     const locked = Boolean(resource.downloadLocked);
     const requiresSignIn = Boolean(resource.requiresSignIn);
+    const cover = document.createElement("div");
+    cover.className = "detail-document-cover";
+    cover.textContent = `${resource.fileType || "Document"} · Téléchargement uniquement`;
+    preview.append(cover);
     if (locked) {
-      const cover = document.createElement("div");
-      cover.className = "detail-document-cover";
-      cover.textContent = "Document verrouillé · un dépôt débloque 72 h d’accès";
-      preview.append(cover);
       document.querySelector("#detail-access-note").hidden = false;
       document.querySelector("#detail-access-text").textContent = requiresSignIn
-        ? "Connectez-vous pour télécharger. Un dépôt débloque immédiatement l’accès pendant 72 heures."
-        : "Soumettez un document pour débloquer immédiatement l’accès pendant 72 heures. Trois contributions approuvées prolongent l’accès.";
-    } else if (previewUrl && (/\.pdf(?:[?#]|$)/i.test(previewUrl) || previewType.includes("pdf"))) {
-      const frame = document.createElement("iframe");
-      frame.src = `${previewUrl}#page=1&toolbar=0&navpanes=0`;
-      frame.title = `Aperçu PDF : ${resource.title}`;
-      preview.append(frame);
-      if (requiresSignIn) {
-        document.querySelector("#detail-access-note").hidden = false;
-        document.querySelector("#detail-access-text").textContent = "Connectez-vous pour télécharger ce PDF.";
-      }
-    } else if (previewUrl && (/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i.test(previewUrl) || previewType.includes("image"))) {
-      const image = document.createElement("img");
-      image.src = previewUrl;
-      image.alt = `Aperçu de ${resource.title}`;
-      preview.append(image);
-    } else {
-      const cover = document.createElement("div");
-      cover.className = "detail-document-cover";
-      cover.textContent = resource.module || resource.fileType || "Document académique";
-      preview.append(cover);
+        ? "Connectez-vous puis partagez un document pour télécharger pendant 3 jours."
+        : "Partagez un document pour télécharger pendant 3 jours.";
+    } else if (requiresSignIn) {
+      document.querySelector("#detail-access-note").hidden = false;
+      document.querySelector("#detail-access-text").textContent = "Connectez-vous pour télécharger ce document.";
     }
 
     const downloadLink = document.querySelector("#detail-download");
-    if (locked || requiresSignIn) {
+    const lockedDownload = document.querySelector("#detail-locked-download");
+    const signInLink = document.querySelector("#detail-sign-in");
+    if (locked) {
       downloadLink.hidden = true;
+      lockedDownload.hidden = false;
+    } else if (requiresSignIn) {
+      downloadLink.hidden = true;
+      signInLink.hidden = false;
     } else {
       const url = getDownloadUrl(resource);
       if (!url) throw new Error("Le lien de téléchargement de cette ressource est invalide.");

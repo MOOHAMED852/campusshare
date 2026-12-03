@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script src="activity.js" defer></script>
+  <script src="download-access.js" defer></script>
   <script src="resource-details.js" defer></script>
 </head>
 <body>
@@ -19,7 +20,7 @@
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M4 11.2 16 5l12 6.2L16 17.5 4 11.2Z" fill="currentColor"/><path d="M8 14v7.1c4.8 3.8 11.2 3.8 16 0V14l-8 4.2L8 14Z" fill="currentColor" opacity=".72"/><path d="M28 11.5v8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
         <span>Ma<span class="brand-accent">Biblio</span></span>
       </a>
-      <a class="text-button" href="/library.html">← Bibliothèque</a>
+      <button class="text-button" id="detail-back" type="button">← Retour</button>
     </div>
   </header>
   <main class="resource-detail-page">
@@ -45,11 +46,20 @@
             <div><dt>Téléchargements</dt><dd id="detail-downloads"></dd></div>
             <div id="correction-downloads-row" hidden><dt>Téléchargements de la correction</dt><dd id="detail-correction-downloads"></dd></div>
           </dl>
-          <div class="detail-actions"><a class="button button-primary" id="detail-download">Télécharger le PDF</a><button class="button button-primary" id="detail-demo-download" type="button" disabled hidden>Disponible après approbation</button><a class="button button-secondary" id="detail-correction" hidden>Télécharger la correction</a></div>
+          <div class="detail-actions"><a class="button button-primary" id="detail-download">Télécharger</a><button class="button button-primary" id="detail-locked-download" type="button" data-download-locked hidden>Télécharger</button><a class="button button-secondary" id="detail-sign-in" href="/#upload" hidden>Se connecter</a><button class="button button-primary" id="detail-demo-download" type="button" disabled hidden>Disponible après approbation</button><a class="button button-secondary" id="detail-correction" hidden>Télécharger la correction</a></div>
         </div>
       </article>
     </div>
   </main>
+  <dialog class="download-access-dialog" id="download-access-dialog" aria-labelledby="download-access-title">
+    <div class="download-access-content">
+      <button class="download-access-close" type="button" aria-label="Fermer">×</button>
+      <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
+      <h2 id="download-access-title">Partagez un document pour télécharger</h2>
+      <p>Connectez-vous puis partagez un document : vous pourrez télécharger les documents pendant 3 jours.</p>
+      <a class="button button-primary" href="/#upload">Partager un document</a>
+    </div>
+  </dialog>
   <footer class="site-footer">
     <div class="container footer-inner"><a class="brand footer-brand" href="index.html#home"><span class="brand-mark" aria-hidden="true">✦</span><span>Ma<span class="brand-accent">Biblio</span></span></a><p>De meilleures notes, un meilleur semestre, ensemble.</p></div>
   </footer>
