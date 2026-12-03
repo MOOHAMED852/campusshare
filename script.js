@@ -26,6 +26,8 @@ const academicError = document.querySelector("#academic-error");
 const homeResourceError = document.querySelector("#home-resource-error");
 const uploadForm = document.querySelector("#upload-form");
 const uploadStatus = document.querySelector("#upload-status");
+const uploadFileInput = document.querySelector("#upload-file-input");
+const uploadCameraPages = document.querySelector("#upload-camera-pages");
 const uploadLevel = document.querySelector("#upload-level");
 const uploadMajorOptions = document.querySelector("#upload-major-options");
 const uploadMajorList = document.querySelector("#upload-major-list");
@@ -49,6 +51,10 @@ let academicYears = [];
 let currentWizardStep = 0;
 let uploadMajorRequest = 0;
 let uploadModuleRequest = 0;
+const VIDEO_FILE_EXTENSIONS = new Set([
+  "3g2", "3gp", "asf", "avi", "flv", "m2v", "m2ts", "m4v", "mkv", "mov",
+  "mp4", "mpeg", "mpg", "mts", "ogv", "rmvb", "ts", "vob", "webm", "wmv",
+]);
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -434,14 +440,13 @@ async function refreshBrowse() {
 
     const requiredSelections = academicState.category === "Exams"
       ? year && semester && module && examType
-      : semester && module;
+      : true;
     if (!requiredSelections) {
       browseResources.replaceChildren();
       document.querySelector("#browse-gallery-count").textContent = "";
       document.querySelector("#browse-view-all").href = "/library.html";
-      document.querySelector("#empty-browse").textContent = academicState.category === "Exams"
-        ? "Choisissez une année académique, un semestre, un module et un type d’examen pour voir les examens correspondants."
-        : "Choisissez un semestre et un module pour voir les documents correspondants.";
+      document.querySelector("#empty-browse").textContent =
+        "Choisissez une année académique, un semestre, un module et un type d’examen pour voir les examens correspondants.";
       document.querySelector("#empty-browse").hidden = false;
       return;
     }
@@ -488,9 +493,10 @@ async function selectCategory(category) {
     setOptions(document.querySelector("#browse-exam-type"), "Choisir un type d’examen", data.examTypes, "", { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
     document.querySelector("#empty-browse").textContent = category === "Exams"
       ? "Choisissez une année académique, un semestre, un module et un type d’examen pour voir les examens correspondants."
-      : "Choisissez un semestre et un module pour voir les documents correspondants.";
+      : "Aucun document approuvé ne correspond à ces critères.";
     document.querySelector("#empty-browse").hidden = false;
     browseResources.replaceChildren();
+    if (category !== "Exams") await refreshBrowse();
   } catch (error) {
     showAcademicError(error);
   }
@@ -615,6 +621,19 @@ function updateUploadCategoryFields() {
 async function submitUpload(event) {
   event.preventDefault();
   const submitButton = uploadForm.querySelector("button[type='submit']");
+  const cameraFiles = [...uploadCameraPages.files];
+  if ([...uploadFileInput.files].some(isVideoFile)) {
+    uploadStatus.textContent = "Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.";
+    return;
+  }
+  if (cameraFiles.length > 10) {
+    uploadStatus.textContent = "Vous pouvez ajouter jusqu’à 10 photos par document.";
+    return;
+  }
+  if (cameraFiles.reduce((total, file) => total + file.size, 0) > 20 * 1024 * 1024) {
+    uploadStatus.textContent = "Les photos combinées ne doivent pas dépasser 20 Mo.";
+    return;
+  }
   if (!uploadGeneralDocument.checked && !uploadForm.querySelector('input[name="majors"]:checked')) {
     uploadStatus.textContent = "Sélectionnez au moins une filière.";
     return;
@@ -627,12 +646,14 @@ async function submitUpload(event) {
   submitButton.disabled = true;
   try {
     const formData = new FormData(uploadForm);
+    if (cameraFiles.length) formData.delete("file");
     if (uploadModule.value === "__new__") formData.set("module", uploadNewModule.value.trim());
     const response = await fetch("/api/resources", { method: "POST", body: formData });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Le serveur a répondu ${response.status}.`);
     uploadStatus.textContent = payload.message || "Document reçu. Vos téléchargements sont débloqués immédiatement, mais le document reste privé jusqu’à son approbation.";
     uploadForm.reset();
+    updateUploadFileRequirement();
     await updateUploadMajors();
     updateUploadCategoryFields();
     await refreshStudentAccount();
@@ -642,6 +663,38 @@ async function submitUpload(event) {
     submitButton.disabled = false;
   }
 }
+
+function isVideoFile(file) {
+  const extension = file.name.split(".").pop().toLowerCase();
+  return file.type.toLowerCase().startsWith("video/") || VIDEO_FILE_EXTENSIONS.has(extension);
+}
+
+function updateUploadFileRequirement() {
+  uploadFileInput.required = uploadCameraPages.files.length === 0;
+}
+
+uploadFileInput.addEventListener("change", () => {
+  const file = uploadFileInput.files[0];
+  if (file && isVideoFile(file)) {
+    uploadFileInput.value = "";
+    uploadStatus.textContent = "Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.";
+  } else if (file) {
+    uploadCameraPages.value = "";
+    uploadStatus.textContent = "";
+  }
+  updateUploadFileRequirement();
+});
+
+uploadCameraPages.addEventListener("change", () => {
+  if (uploadCameraPages.files.length > 10) {
+    uploadCameraPages.value = "";
+    uploadStatus.textContent = "Vous pouvez ajouter jusqu’à 10 photos par document.";
+  } else if (uploadCameraPages.files.length) {
+    uploadFileInput.value = "";
+    uploadStatus.textContent = "";
+  }
+  updateUploadFileRequirement();
+});
 
 document.addEventListener("click", (event) => {
   const universityButton = event.target.closest("[data-university]");

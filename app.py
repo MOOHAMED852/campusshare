@@ -14,8 +14,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 from flask import Flask, abort, jsonify, redirect, request, send_file, send_from_directory, session
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError, PdfReadError, PdfStreamError
+from werkzeug.datastructures import FileStorage
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -43,6 +45,13 @@ DOCUMENT_TYPES = {
 ACADEMIC_YEARS = ("2025–2026", "2024–2025", "2023–2024", "2022–2023")
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_REQUEST_BYTES = 2 * MAX_UPLOAD_BYTES + 1024 * 1024
+MAX_CAMERA_PAGES = 10
+MAX_CAMERA_IMAGE_PIXELS = 40_000_000
+VIDEO_EXTENSIONS = frozenset((
+    ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2v", ".m2ts", ".m4v",
+    ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".rmvb",
+    ".ts", ".vob", ".webm", ".wmv",
+))
 INLINE_IMAGE_MIMES = frozenset(("image/png", "image/jpeg"))
 REQUIRED_STUDENT_CONTRIBUTIONS = 3
 STUDENT_ACCESS_DURATION = timedelta(days=3)
@@ -683,9 +692,25 @@ def resource_group_key_sql(alias=""):
     return f"COALESCE({prefix}upload_group_id, {prefix}file_path, 'resource:' || {prefix}id)"
 
 
-def serialize_resource(row, include_status=False):
+def resource_file_metadata(row):
     file_type = row["file_type"] if "file_type" in row.keys() else "PDF"
     file_mime = row["file_mime"] if "file_mime" in row.keys() else "application/pdf"
+    filename = row["file_name"] if "file_name" in row.keys() else ""
+    suffix = Path(filename).suffix.lower()
+
+    if suffix == ".png" or str(file_type).upper() == "PNG":
+        return "PNG", "image/png"
+    if suffix in (".jpg", ".jpeg") or str(file_type).upper() in ("JPG", "JPEG"):
+        return "JPG", "image/jpeg"
+    if str(file_mime).strip().lower() in ("image/jpeg", "image/jpg", "image/pjpeg"):
+        return "JPG", "image/jpeg"
+    if str(file_mime).strip().lower() == "image/png":
+        return "PNG", "image/png"
+    return file_type, file_mime
+
+
+def serialize_resource(row, include_status=False):
+    file_type, file_mime = resource_file_metadata(row)
     preview_type = "pdf" if file_type == "PDF" else "image" if file_mime in INLINE_IMAGE_MIMES else "download"
     result = {
         "id": row["id"],
@@ -814,6 +839,8 @@ def store_document(upload, connection=None):
     data = upload.stream.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise ValueError("Chaque document doit faire 20 Mo ou moins.")
+    if is_video_upload(upload, original_name, data):
+        raise ValueError("Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.")
 
     if suffix == ".pdf":
         if not data.startswith(b"%PDF-"):
@@ -838,6 +865,73 @@ def store_document(upload, connection=None):
 
     relative_path, newly_created = store_upload_data(data, digest, connection)
     return relative_path, original_name, digest, page_count, file_type, mime_type, newly_created
+
+
+def is_video_upload(upload, filename, data):
+    mime_type = str(getattr(upload, "mimetype", "") or "").split(";", 1)[0].strip().lower()
+    return (
+        Path(filename).suffix.lower() in VIDEO_EXTENSIONS
+        or mime_type.startswith("video/")
+        or data[4:8] == b"ftyp"
+        or (data.startswith(b"RIFF") and data[8:12] == b"AVI ")
+        or data.startswith(b"\x1a\x45\xdf\xa3")
+        or data.startswith(b"\x00\x00\x01\xba")
+    )
+
+
+def create_camera_pages_pdf(uploads):
+    if not uploads:
+        raise ValueError("Prenez ou sélectionnez au moins une photo.")
+    if len(uploads) > MAX_CAMERA_PAGES:
+        raise ValueError(f"Vous pouvez ajouter jusqu’à {MAX_CAMERA_PAGES} photos par document.")
+
+    pages = []
+    total_bytes = 0
+    try:
+        for upload in uploads:
+            filename = secure_filename(upload.filename or "")
+            if not filename or Path(filename).suffix.lower() not in (".png", ".jpg", ".jpeg"):
+                raise ValueError("Les pages photo doivent être au format PNG ou JPG.")
+            image_data = upload.stream.read(MAX_UPLOAD_BYTES + 1)
+            total_bytes += len(image_data)
+            if total_bytes > MAX_UPLOAD_BYTES:
+                raise ValueError("Les photos combinées ne doivent pas dépasser 20 Mo.")
+            if is_video_upload(upload, filename, image_data):
+                raise ValueError("Les fichiers vidéo ne sont pas acceptés.")
+            try:
+                with Image.open(io.BytesIO(image_data)) as source:
+                    if source.format not in ("PNG", "JPEG"):
+                        raise ValueError("Les pages photo doivent être au format PNG ou JPG.")
+                    if source.width * source.height > MAX_CAMERA_IMAGE_PIXELS:
+                        raise ValueError("Chaque photo doit faire 40 mégapixels ou moins.")
+                    oriented = ImageOps.exif_transpose(source)
+                    oriented.load()
+                    if oriented.mode in ("RGBA", "LA") or "transparency" in oriented.info:
+                        rgba = oriented.convert("RGBA")
+                        page = Image.new("RGB", rgba.size, "white")
+                        page.paste(rgba, mask=rgba.getchannel("A"))
+                    else:
+                        page = oriented.convert("RGB")
+                    page.thumbnail((2480, 3508), Image.Resampling.LANCZOS)
+                    pages.append(page)
+            except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as image_error:
+                raise ValueError("Une des photos n’est pas une image PNG ou JPG valide.") from image_error
+
+        output = io.BytesIO()
+        pages[0].save(
+            output,
+            format="PDF",
+            save_all=True,
+            append_images=pages[1:],
+            resolution=150.0,
+        )
+        pdf_data = output.getvalue()
+        if len(pdf_data) > MAX_UPLOAD_BYTES:
+            raise ValueError("Le PDF créé à partir des photos dépasse la limite de 20 Mo.")
+        return pdf_data
+    finally:
+        for page in pages:
+            page.close()
 
 
 def validate_resource_form(form):
@@ -1376,10 +1470,24 @@ def upload_resource():
         correction_file = request.files.get("correction")
         if correction_file and correction_file.filename and values["category"] != "Exams":
             return api_error("Une correction PDF supplémentaire n’est acceptée que pour les examens.")
+        camera_pages = [
+            upload for upload in request.files.getlist("cameraPages")
+            if upload.filename
+        ]
+        document_file = request.files.get("file")
+        if camera_pages and document_file and document_file.filename:
+            return api_error("Choisissez soit un fichier, soit des photos prises avec l’appareil.")
+        if camera_pages:
+            camera_pdf = create_camera_pages_pdf(camera_pages)
+            document_file = FileStorage(
+                stream=io.BytesIO(camera_pdf),
+                filename="camera-pages.pdf",
+                content_type="application/pdf",
+            )
         (
             file_path, file_name, file_sha256, page_count, file_type, file_mime,
             file_created,
-        ) = store_document(request.files.get("file"))
+        ) = store_document(document_file)
         file_size = (UPLOAD_DIR / file_path).stat().st_size
         correction_name = None
         if correction_file and correction_file.filename:
@@ -1557,8 +1665,9 @@ def send_resource_file(resource_id, field, filename_field, as_attachment, requir
                 "correction_download" if field == "correction_path" else "download",
                 row["title"],
             )
-    mime_type = row["file_mime"] if field == "file_path" and "file_mime" in row.keys() else "application/pdf"
-    previewable = field == "correction_path" or row["file_type"] == "PDF" or mime_type in INLINE_IMAGE_MIMES
+    file_type, file_mime = resource_file_metadata(row)
+    mime_type = file_mime if field == "file_path" else "application/pdf"
+    previewable = field == "correction_path" or file_type == "PDF" or mime_type in INLINE_IMAGE_MIMES
     response = send_file(
         path,
         mimetype=mime_type if previewable else "application/octet-stream",
@@ -2003,8 +2112,9 @@ def send_admin_file(resource_id, field, filename_field):
     path = UPLOAD_DIR / row[field]
     if not path.is_file():
         abort(404)
-    mime_type = row["file_mime"] if field == "file_path" and "file_mime" in row.keys() else "application/pdf"
-    previewable = field == "correction_path" or row["file_type"] == "PDF" or mime_type in INLINE_IMAGE_MIMES
+    file_type, file_mime = resource_file_metadata(row)
+    mime_type = file_mime if field == "file_path" else "application/pdf"
+    previewable = field == "correction_path" or file_type == "PDF" or mime_type in INLINE_IMAGE_MIMES
     response = send_file(
         path,
         mimetype=mime_type if previewable else "application/octet-stream",

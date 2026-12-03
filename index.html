@@ -201,7 +201,8 @@
           <label id="upload-new-module-wrap" hidden>Nouveau module<input id="upload-new-module" maxlength="120"></label>
           <label id="upload-type-wrap">Type de document<select name="documentType" id="upload-type" required><option value="">Sélectionnez d’abord une catégorie</option></select></label>
           <label id="upload-exam-wrap" hidden>Type d’examen<select name="examType" id="upload-exam-type"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session">Session normale</option><option value="Rattrapage">Rattrapage</option></select></label>
-          <label class="upload-file-label">Fichier à partager<input type="file" name="file" accept="*/*" required><small>Photos, vidéos et autres fichiers · 20 Mo maximum</small></label>
+          <label class="upload-file-label">Fichier à partager<input type="file" id="upload-file-input" name="file" accept="*/*" required><small>Tous les formats sont acceptés sauf les vidéos · 20 Mo maximum.</small></label>
+          <label class="upload-file-label">Prendre des photos pour créer les pages<input type="file" id="upload-camera-pages" name="cameraPages" accept="image/png,image/jpeg" capture="environment" multiple><small>Choisissez jusqu’à 10 photos JPG ou PNG ; elles seront assemblées en un seul document PDF.</small></label>
           <label class="upload-file-label" id="correction-wrap" hidden>Correction PDF facultative<input type="file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé après approbation.</small></label>
           <button class="button upload-submit" type="submit">Envoyer pour vérification <span aria-hidden="true">→</span></button>
             <p class="upload-status" id="upload-status" role="status" aria-live="polite"></p>

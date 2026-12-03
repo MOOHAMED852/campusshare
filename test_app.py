@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from pypdf import PdfWriter
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
 from werkzeug.security import generate_password_hash
 
 import app as campus_app
@@ -487,6 +488,22 @@ class MaBiblioApiTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(image["file_type"], "PNG")
         self.assertEqual(image["file_mime"], "image/png")
+
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "UPDATE resources SET file_type = 'PDF', file_mime = 'application/pdf' WHERE id = ?",
+                (image_id,),
+            )
+        image_metadata = self.client.get(f"/api/resources/{image_id}").get_json()["resource"]
+        self.assertEqual(image_metadata["fileType"], "PNG")
+        self.assertEqual(image_metadata["previewType"], "image")
+        preview = self.client.get(f"/api/resources/{image_id}/preview")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.mimetype, "image/png")
+        self.assertNotIn("attachment", preview.headers["Content-Disposition"])
+        self.assertEqual(preview.data, image_data)
+        preview.close()
+
         preview = self.admin_client.get(f"/api/admin/resources/{image_id}/preview")
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.mimetype, "image/png")
@@ -499,6 +516,112 @@ class MaBiblioApiTests(unittest.TestCase):
             self.assertEqual(self.approve(upload.get_json()["id"]).status_code, 200)
         account = self.client.get("/api/student/account").get_json()
         self.assertTrue(account["canDownloadStudentContributions"])
+
+    def test_student_camera_pages_are_saved_as_one_multipage_pdf(self):
+        self.create_verified_student()
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), "white").save(image_buffer, format="PNG")
+        image_data = image_buffer.getvalue()
+        response = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Photos de cours",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "cameraPages": [
+                    (io.BytesIO(image_data), "page-1.png"),
+                    (io.BytesIO(image_data), "page-2.png"),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 201, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["pageCount"], 2)
+        with campus_app.connect_db() as connection:
+            row = connection.execute(
+                "SELECT file_path, file_name, file_type FROM resources WHERE id = ?",
+                (payload["id"],),
+            ).fetchone()
+        self.assertEqual(row["file_name"], "camera-pages.pdf")
+        self.assertEqual(row["file_type"], "PDF")
+        stored_pdf = (campus_app.UPLOAD_DIR / row["file_path"]).read_bytes()
+        self.assertEqual(len(PdfReader(io.BytesIO(stored_pdf)).pages), 2)
+
+    def test_student_camera_pages_reject_more_than_ten_photos(self):
+        self.create_verified_student()
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (2, 2), "white").save(image_buffer, format="PNG")
+        image_data = image_buffer.getvalue()
+        response = self.client.post(
+            "/api/resources",
+            data={
+                "title": "Too many pages",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "cameraPages": [
+                    (io.BytesIO(image_data), f"page-{index}.png")
+                    for index in range(11)
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("jusqu’à 10 photos", response.get_json()["error"])
+        self.assertEqual(self.client.get("/api/resources").get_json()["total"], 0)
+
+    def test_student_upload_rejects_video_files(self):
+        self.create_verified_student()
+        response = self.upload_course(
+            filename="lecture.mp4",
+            pdf_data=b"not a real video, but the extension identifies it",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("fichiers vidéo ne sont pas acceptés", response.get_json()["error"])
+        self.assertEqual(self.client.get("/api/resources").get_json()["total"], 0)
+
+    def test_legacy_jpg_metadata_is_inferred_for_student_thumbnails(self):
+        self.create_verified_student()
+        upload = self.upload_course(
+            filename="exam-scan.jpg",
+            pdf_data=b"\xff\xd8\xfflegacy-jpeg-data",
+            title="Scanned exam",
+            category="Exams",
+        )
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "UPDATE resources SET file_type = 'PDF', file_mime = 'application/pdf' WHERE id = ?",
+                (resource_id,),
+            )
+
+        resource = self.client.get(
+            "/api/resources?studentContributions=1&limit=10"
+        ).get_json()["resources"][0]
+        self.assertEqual(resource["id"], resource_id)
+        self.assertEqual(resource["fileType"], "JPG")
+        self.assertEqual(resource["previewType"], "image")
+        preview = self.client.get(f"/api/resources/{resource_id}/preview")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.mimetype, "image/jpeg")
+        self.assertNotIn("attachment", preview.headers["Content-Disposition"])
+        preview.close()
 
     def test_student_multimajor_submission_is_moderated_as_one_listing(self):
         with campus_app.connect_db() as connection:
