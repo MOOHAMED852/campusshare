@@ -940,6 +940,46 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(downloaded.status_code, 200)
         downloaded.close()
 
+    def test_student_documents_feed_sorts_by_downloads_then_document_views(self):
+        published_ids = []
+        for index in range(3):
+            publication = self.admin_client.post(
+                "/api/admin/resources",
+                data={
+                    "title": f"Popular course {index}",
+                    "academicLevel": "Licence",
+                    "major": "Computer Science",
+                    "category": "Courses",
+                    "academicYear": "2025–2026",
+                    "semester": "S1",
+                    "module": "Linear Algebra",
+                    "documentType": "Course",
+                    "files": (
+                        io.BytesIO(self.make_pdf(width=72 + index)),
+                        f"popular-course-{index}.pdf",
+                    ),
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(publication.status_code, 201, publication.get_json())
+            published_ids.append(publication.get_json()["id"])
+
+        with campus_app.connect_db() as connection:
+            connection.executemany(
+                "UPDATE resources SET download_count = ?, viewer_count = ? WHERE id = ?",
+                [
+                    (1, 50, published_ids[0]),
+                    (8, 1, published_ids[1]),
+                    (8, 5, published_ids[2]),
+                ],
+            )
+
+        feed = self.client.get("/api/resources?studentContributions=1&limit=10").get_json()
+        self.assertEqual(
+            [resource["id"] for resource in feed["resources"]],
+            [published_ids[2], published_ids[1], published_ids[0]],
+        )
+
     def test_repeated_student_uploads_keep_separate_submissions_and_reuse_file_storage(self):
         self.create_verified_student()
         original_data = self.make_pdf(width=72)

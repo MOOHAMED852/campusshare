@@ -298,12 +298,9 @@ function wireCarousel(viewport, previous, next) {
 
 async function loadHomeDocuments() {
   const track = document.querySelector("#home-resource-track");
-  const viewport = document.querySelector("#home-carousel");
-  const previous = document.querySelector("#home-prev");
-  const next = document.querySelector("#home-next");
   const empty = document.querySelector("#empty-home-resources");
   try {
-    const data = await apiJson("/api/resources?limit=8&studentContributions=1");
+    const data = await apiJson("/api/resources?limit=10&studentContributions=1");
     track.innerHTML = data.resources.length
       ? data.resources.map((resource) => documentCard(resource, true)).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
@@ -312,8 +309,6 @@ async function loadHomeDocuments() {
       : "Exemple d’affichage : ces emplacements seront remplacés par des documents approuvés.";
     empty.hidden = data.resources.length > 0;
     document.querySelector("#home-gallery-count").textContent = `${data.total} document${data.total === 1 ? "" : "s"} approuvé${data.total === 1 ? "" : "s"}`;
-    wireCarousel(viewport, previous, next);
-    viewport.updateCarouselArrows();
   } catch (error) {
     homeResourceError.textContent = `Impossible de charger les documents approuvés : ${error.message}`;
     homeResourceError.hidden = false;
@@ -778,11 +773,6 @@ if (emailVerified === "1") {
   showStudentAuthMessage("Le lien de vérification est invalide ou a expiré. Créez un nouveau lien en vous inscrivant de nouveau.", true);
 }
 renderAcademicWizard();
-wireCarousel(
-  document.querySelector("#home-carousel"),
-  document.querySelector("#home-prev"),
-  document.querySelector("#home-next"),
-);
 wireCarousel(
   document.querySelector("#browse-carousel"),
   document.querySelector("#browse-prev"),

@@ -634,3 +634,16 @@ h1, h2, h3, p { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+.student-document-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.carousel-viewport.student-feed-viewport { overflow: visible; cursor: default; scroll-snap-type: none; }
+.student-feed-viewport .carousel-track { min-width: 0; grid-auto-columns: auto; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.student-feed-viewport .resource-card { min-height: 0; }
+@media (max-width: 900px) {
+  .student-document-grid, .student-feed-viewport .carousel-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .student-document-grid, .student-feed-viewport .carousel-track { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 420px) {
+  .student-document-grid, .student-feed-viewport .carousel-track { grid-template-columns: 1fr; }
+}

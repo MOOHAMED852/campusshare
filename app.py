@@ -1295,6 +1295,11 @@ def list_resources():
 
     where = " AND ".join(clauses)
     document_key = resource_group_key_sql()
+    order_by = (
+        "resources.download_count DESC, resources.viewer_count DESC, resources.created_at DESC, resources.id DESC"
+        if student_contributions_feed
+        else "resources.created_at DESC, resources.id DESC"
+    )
     with connect_db() as connection:
         total = connection.execute(
             f"SELECT COUNT(DISTINCT {document_key}) FROM resources WHERE {where}",
@@ -1315,7 +1320,7 @@ def list_resources():
             SELECT resources.*, grouped.major_names
             FROM grouped
             JOIN resources ON resources.id = grouped.id
-            ORDER BY resources.created_at DESC, resources.id DESC
+            ORDER BY {order_by}
             LIMIT ? OFFSET ?
             """,
             (*parameters, limit, offset),

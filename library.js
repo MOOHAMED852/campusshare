@@ -1,6 +1,8 @@
 const LEVELS = ["Tronc Commun", "Licence", "Master", "Cycle Ingénieur"];
 const queryParams = new URLSearchParams(window.location.search);
 const studentFeed = ["1", "true"].includes((queryParams.get("studentContributions") || "").toLowerCase());
+const PAGE_SIZE = 8;
+const FEED_BATCH_SIZE = 100;
 const filters = {
   level: document.querySelector("#library-level"),
   major: document.querySelector("#library-major"),
@@ -102,7 +104,7 @@ function resourceCard(resource, studentFeed = false) {
 
 function setPageArrows() {
   previous.disabled = currentPage <= 0;
-  next.disabled = (currentPage + 1) * 8 >= total;
+  next.disabled = (currentPage + 1) * PAGE_SIZE >= total;
 }
 
 function updateScrollArrows() {
@@ -144,6 +146,9 @@ async function updateFilterOptions() {
 
 async function loadResources() {
   setLibraryLoading(true);
+  viewport.classList.toggle("student-feed-viewport", studentFeed);
+  track.classList.toggle("student-feed-grid", studentFeed);
+  scrollPrevious.closest(".carousel-controls").hidden = studentFeed;
   const params = new URLSearchParams();
   if (studentFeed) {
     params.set("studentContributions", "1");
@@ -152,16 +157,27 @@ async function loadResources() {
     if (value) params.set(key, value);
   });
   if (searchTerm) params.set("search", searchTerm);
-  params.set("limit", "8");
-  params.set("offset", String(currentPage * 8));
+  params.set("limit", String(studentFeed ? FEED_BATCH_SIZE : PAGE_SIZE));
+  params.set("offset", String(studentFeed ? 0 : currentPage * PAGE_SIZE));
   try {
     const result = await apiJson(`/api/resources?${params}`);
     total = result.total;
-    track.innerHTML = result.resources.map((resource) => resourceCard(resource, studentFeed)).join("");
+    const resources = [...result.resources];
+    while (studentFeed && resources.length < total) {
+      params.set("offset", String(resources.length));
+      const nextBatch = await apiJson(`/api/resources?${params}`);
+      if (!nextBatch.resources.length) {
+        throw new Error("Impossible de charger tous les documents partagés.");
+      }
+      resources.push(...nextBatch.resources);
+    }
+    track.innerHTML = resources.map((resource) => resourceCard(resource, studentFeed)).join("");
     document.querySelector("#library-count").textContent = `${total} document${total === 1 ? "" : "s"} approuvé${total === 1 ? "" : "s"}`;
     document.querySelector("#library-empty").hidden = total > 0;
     document.querySelector("#library-page-status").textContent = total
-      ? `Page ${currentPage + 1} · Affichage ${currentPage * 8 + 1}–${Math.min(currentPage * 8 + result.resources.length, total)} sur ${total}`
+      ? studentFeed
+        ? `Affichage des ${resources.length} documents sur ${total}, classés par téléchargements et consultations`
+        : `Page ${currentPage + 1} · Affichage ${currentPage * PAGE_SIZE + 1}–${Math.min(currentPage * PAGE_SIZE + resources.length, total)} sur ${total}`
       : "";
     setPageArrows();
     viewport.scrollTo({ left: 0, behavior: "smooth" });
@@ -200,6 +216,13 @@ async function refresh() {
 
 async function initialize() {
   document.querySelector("#library-feed-rule").hidden = !studentFeed;
+  document.querySelector(".library-pagination").hidden = studentFeed;
+  if (studentFeed) {
+    document.querySelector("#library-description").textContent =
+      "Tous les documents approuvés, classés par téléchargements puis consultations.";
+  }
+  previous.textContent = `${PAGE_SIZE} précédents`;
+  next.textContent = `${PAGE_SIZE} suivants`;
   setLibraryLoading(true);
   try {
     const [levelsData, yearsData] = await Promise.all([apiJson("/api/levels"), apiJson("/api/academic-years")]);
@@ -260,7 +283,7 @@ previous.addEventListener("click", () => {
   }
 });
 next.addEventListener("click", () => {
-  if ((currentPage + 1) * 8 < total) {
+  if ((currentPage + 1) * PAGE_SIZE < total) {
     currentPage += 1;
     loadResources().catch((error) => {
       document.querySelector("#library-error").textContent = error.message;
