@@ -72,6 +72,7 @@ async function loadResource() {
     return;
   }
   const id = params.get("id");
+  const studentFeed = ["1", "true"].includes((params.get("studentContributions") || "").toLowerCase());
   if (!id) {
     errorMessage.textContent = "Cette ressource est introuvable.";
     errorMessage.hidden = false;
@@ -79,9 +80,12 @@ async function loadResource() {
   }
 
   try {
-    const response = await fetch(`${API_ENDPOINT}/${encodeURIComponent(id)}?status=approved`, {
+    const response = await fetch(
+      `${API_ENDPOINT}/${encodeURIComponent(id)}?status=approved${studentFeed ? "&studentContributions=1" : ""}`,
+      {
       headers: { Accept: "application/json" },
-    });
+      }
+    );
     if (!response.ok) throw new Error(response.status === 404 ? "Cette ressource est introuvable ou n’est pas approuvée." : `Le serveur a répondu ${response.status}.`);
     const payload = await response.json();
     const resource = payload.resource || payload;
@@ -112,38 +116,60 @@ async function loadResource() {
     const preview = document.querySelector("#detail-preview");
     const locked = Boolean(resource.downloadLocked);
     const requiresSignIn = Boolean(resource.requiresSignIn);
-    const cover = document.createElement("div");
-    cover.className = "detail-document-cover";
-    cover.textContent = `${resource.fileType || "Document"} · Téléchargement uniquement`;
-    preview.append(cover);
-    if (locked) {
-      document.querySelector("#detail-access-note").hidden = false;
-      document.querySelector("#detail-access-text").textContent = requiresSignIn
-        ? "Connectez-vous puis partagez un document pour télécharger pendant 3 jours."
-        : "Partagez un document pour télécharger pendant 3 jours.";
-    } else if (requiresSignIn) {
-      document.querySelector("#detail-access-note").hidden = false;
-      document.querySelector("#detail-access-text").textContent = "Connectez-vous pour télécharger ce document.";
+    const previewUrl = getSafeUrl(resource.previewUrl);
+    if (resource.previewType === "pdf" && previewUrl) {
+      const frame = document.createElement("iframe");
+      frame.className = "resource-preview-frame";
+      frame.src = `${previewUrl}#page=1&toolbar=0&navpanes=0&scrollbar=0`;
+      frame.title = `Aperçu de ${resource.title || "document"}`;
+      preview.append(frame);
+    } else if (resource.previewType === "image" && previewUrl) {
+      const image = document.createElement("img");
+      image.src = previewUrl;
+      image.alt = `Aperçu de ${resource.title || "document"}`;
+      preview.append(image);
+    } else {
+      const cover = document.createElement("div");
+      cover.className = "detail-document-cover";
+      cover.textContent = `${resource.fileType || "Document"} · Aperçu non disponible`;
+      preview.append(cover);
+    }
+    if (studentFeed || locked) {
+      const accessNote = document.querySelector("#detail-access-note");
+      accessNote.hidden = false;
+      accessNote.classList.add("detail-access-note-blue");
+      document.querySelector("#detail-access-text").textContent =
+        "Pour télécharger, partagez un document. L’accès est ouvert pendant 3 jours après l’envoi.";
     }
 
     const downloadLink = document.querySelector("#detail-download");
     const lockedDownload = document.querySelector("#detail-locked-download");
     const signInLink = document.querySelector("#detail-sign-in");
-    if (locked) {
+    if (requiresSignIn) {
+      downloadLink.hidden = true;
+      lockedDownload.hidden = true;
+      signInLink.hidden = false;
+      signInLink.setAttribute("data-download-requires-signin", "");
+    } else if (locked) {
       downloadLink.hidden = true;
       lockedDownload.hidden = false;
-    } else if (requiresSignIn) {
-      downloadLink.hidden = true;
-      signInLink.hidden = false;
+    } else if (studentFeed) {
+      const url = getSafeUrl(resource.studentDownloadUrl || resource.downloadUrl);
+      if (!url) throw new Error("Le lien de téléchargement de cette ressource est invalide.");
+      downloadLink.href = url;
+      downloadLink.setAttribute("download", "");
     } else {
       const url = getDownloadUrl(resource);
       if (!url) throw new Error("Le lien de téléchargement de cette ressource est invalide.");
       downloadLink.href = url;
       downloadLink.setAttribute("download", "");
     }
-    if (!locked && !requiresSignIn && resource.hasCorrection && getSafeUrl(resource.correctionDownloadUrl)) {
+    const correctionUrl = studentFeed
+      ? resource.studentCorrectionDownloadUrl
+      : resource.correctionDownloadUrl;
+    if (!locked && !requiresSignIn && resource.hasCorrection && getSafeUrl(correctionUrl)) {
       const correctionLink = document.querySelector("#detail-correction");
-      correctionLink.href = getSafeUrl(resource.correctionDownloadUrl);
+      correctionLink.href = getSafeUrl(correctionUrl);
       correctionLink.setAttribute("download", "");
       correctionLink.hidden = false;
     }

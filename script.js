@@ -209,27 +209,38 @@ function documentTypeLabel(type) {
   return labels[type] || type;
 }
 
-function documentCard(resource) {
+function resourceCover(resource) {
+  const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
+  const previewUrl = escapeHtml(resource.previewUrl || "");
+  if (resource.previewType === "pdf" && previewUrl) {
+    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;toolbar=0&amp;navpanes=0&amp;scrollbar=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="lazy" tabindex="-1"></iframe><span class="file-type">${fileType}</span></div>`;
+  }
+  if (resource.previewType === "image" && previewUrl) {
+    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="lazy"><span class="file-type">${fileType}</span></div>`;
+  }
+  return `<div class="resource-cover resource-file-cover"><strong>${fileType}</strong><span>Aperçu non disponible</span></div>`;
+}
+
+function documentCard(resource, studentFeed = false) {
   const title = escapeHtml(resource.title);
   const path = [resource.academicLevel, resource.majorNames || resource.major, resource.module, resource.semester, resource.academicYear]
     .filter(Boolean).map(escapeHtml).join(" · ");
-  const details = `/resource.html?id=${encodeURIComponent(resource.id)}`;
+  const details = `/resource.html?id=${encodeURIComponent(resource.id)}${studentFeed ? "&studentContributions=1" : ""}`;
   const locked = Boolean(resource.downloadLocked);
   const requiresSignIn = Boolean(resource.requiresSignIn);
   const download = escapeHtml(resource.downloadUrl || "");
+  const correctionUrl = studentFeed ? resource.studentCorrectionDownloadUrl : resource.correctionDownloadUrl;
   const correctionLink = resource.hasCorrection && !locked && !requiresSignIn
-    ? `<a class="resource-correction" href="${escapeHtml(resource.correctionDownloadUrl)}" download>Correction</a>`
+    ? `<a class="resource-correction" href="${escapeHtml(correctionUrl)}" download>Correction</a>`
     : "";
-  const fileType = String(resource.fileType || "PDF").toUpperCase();
-  const cover = `<div class="resource-cover resource-file-cover"><strong>${escapeHtml(fileType)}</strong><span>Téléchargement uniquement</span></div>`;
-  const downloadAction = locked
+  const downloadAction = requiresSignIn
+    ? `<button class="resource-download" type="button" data-download-requires-signin aria-label="Télécharger ${title}">Télécharger</button>`
+    : locked
     ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
-    : requiresSignIn
-      ? `<a class="resource-download" href="/#upload" aria-label="Connectez-vous pour télécharger ${title}">Se connecter</a>`
-    : `<a class="resource-download" href="${download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
+    : `<a class="resource-download" href="${studentFeed ? escapeHtml(resource.studentDownloadUrl || download) : download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
-      ${cover}
+      ${resourceCover(resource)}
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
         <h3>${title}</h3>
@@ -294,7 +305,7 @@ async function loadHomeDocuments() {
   try {
     const data = await apiJson("/api/resources?limit=8&studentContributions=1");
     track.innerHTML = data.resources.length
-      ? data.resources.map(documentCard).join("")
+      ? data.resources.map((resource) => documentCard(resource, true)).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
     empty.textContent = data.resources.length
       ? ""

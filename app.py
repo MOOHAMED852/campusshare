@@ -703,6 +703,7 @@ def serialize_resource(row, include_status=False):
         "previewType": preview_type,
         "previewUrl": f"/api/resources/{row['id']}/preview",
         "downloadUrl": f"/api/resources/{row['id']}/download",
+        "studentDownloadUrl": f"/api/resources/{row['id']}/student-download",
         "viewerCount": row["viewer_count"],
         "downloadCount": row["download_count"],
         "correctionDownloadCount": row["correction_download_count"],
@@ -710,6 +711,7 @@ def serialize_resource(row, include_status=False):
         "hasCorrection": bool(row["correction_path"]),
         "correctionPreviewUrl": f"/api/resources/{row['id']}/correction/preview" if row["correction_path"] else None,
         "correctionDownloadUrl": f"/api/resources/{row['id']}/correction/download" if row["correction_path"] else None,
+        "studentCorrectionDownloadUrl": f"/api/resources/{row['id']}/student-correction/download" if row["correction_path"] else None,
     }
     if include_status:
         result["status"] = row["status"]
@@ -1270,8 +1272,7 @@ def list_resources():
     )
     clauses = ["status = 'approved'"]
     parameters = []
-    if request.args.get("studentContributions", "").strip().lower() in ("1", "true"):
-        clauses.append("owner_id IS NOT NULL")
+    student_contributions_feed = request.args.get("studentContributions", "").strip().lower() in ("1", "true")
     if normalized:
         clauses.append("category = ?")
         parameters.append(normalized)
@@ -1330,7 +1331,10 @@ def list_resources():
     for row in rows:
         resource = serialize_resource(row)
         resource["studentContribution"] = row["owner_id"] is not None
-        resource["downloadLocked"] = row["owner_id"] is not None and not can_download_student_resources
+        resource["downloadLocked"] = (
+            (student_contributions_feed or row["owner_id"] is not None)
+            and not can_download_student_resources
+        )
         resource["requiresSignIn"] = not student_signed_in
         resources.append(resource)
     return jsonify({"resources": resources, "total": total, "limit": limit, "offset": offset})
@@ -1501,12 +1505,16 @@ def resource_details(resource_id):
     if student_id is not None and student_signed_in:
         can_download = has_student_download_access(student_id)
     resource["studentContribution"] = row["owner_id"] is not None
-    resource["downloadLocked"] = row["owner_id"] is not None and not can_download
+    student_contributions_feed = request.args.get("studentContributions", "").strip().lower() in ("1", "true")
+    resource["downloadLocked"] = (
+        (student_contributions_feed or row["owner_id"] is not None)
+        and not can_download
+    )
     resource["requiresSignIn"] = not student_signed_in
     return jsonify({"resource": resource})
 
 
-def send_resource_file(resource_id, field, filename_field, as_attachment):
+def send_resource_file(resource_id, field, filename_field, as_attachment, require_student_access=False):
     row = get_resource(resource_id)
     if not row:
         abort(404)
@@ -1516,7 +1524,7 @@ def send_resource_file(resource_id, field, filename_field, as_attachment):
         session.pop("student_id", None)
     if as_attachment and not student_signed_in:
         return api_error("Connectez-vous avec un compte étudiant vérifié pour télécharger un document.", 401)
-    if row["owner_id"] is not None:
+    if row["owner_id"] is not None or (as_attachment and require_student_access):
         if student_id is None or not student_signed_in:
             return api_error("Connectez-vous pour accéder aux documents partagés par les étudiants.", 401)
         if not has_student_download_access(student_id):
@@ -1566,6 +1574,13 @@ def download_resource(resource_id):
     return send_resource_file(resource_id, "file_path", "file_name", True)
 
 
+@app.get("/api/resources/<int:resource_id>/student-download")
+def download_student_feed_resource(resource_id):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", True, require_student_access=True
+    )
+
+
 @app.get("/api/resources/<int:resource_id>/correction/preview")
 def preview_correction(resource_id):
     return send_resource_file(resource_id, "correction_path", "correction_name", False)
@@ -1574,6 +1589,13 @@ def preview_correction(resource_id):
 @app.get("/api/resources/<int:resource_id>/correction/download")
 def download_correction(resource_id):
     return send_resource_file(resource_id, "correction_path", "correction_name", True)
+
+
+@app.get("/api/resources/<int:resource_id>/student-correction/download")
+def download_student_feed_correction(resource_id):
+    return send_resource_file(
+        resource_id, "correction_path", "correction_name", True, require_student_access=True
+    )
 
 
 @app.errorhandler(413)

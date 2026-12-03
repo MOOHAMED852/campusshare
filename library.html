@@ -24,8 +24,9 @@
     <section class="section resources-section">
       <div class="container">
         <div class="section-heading resources-heading">
-          <div><div class="eyebrow">RESSOURCES ÉTUDIANTES APPROUVÉES</div><h1>Bibliothèque de documents</h1><p>Parcourez les cours, examens, TD et TP approuvés par l’administration.</p></div>
+          <div><div class="eyebrow">RESSOURCES APPROUVÉES</div><h1>Bibliothèque de documents</h1><p>Parcourez les cours, examens, TD et TP approuvés par l’administration.</p></div>
         </div>
+        <p class="download-rule-banner" id="library-feed-rule" hidden>Pour télécharger un document depuis cette liste, partagez d’abord un document. L’accès aux téléchargements est ensuite ouvert pendant 3 jours.</p>
         <form class="library-filters academic-filters" id="library-filters">
           <label>Niveau académique<select id="library-level" name="academicLevel"></select></label>
           <label>Filière<select id="library-major" name="major"></select></label>
@@ -53,8 +54,8 @@
       <button class="download-access-close" type="button" aria-label="Fermer">×</button>
       <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
       <h2 id="download-access-title">Partagez un document pour télécharger</h2>
-      <p>Connectez-vous puis partagez un document : vous pourrez télécharger les documents pendant 3 jours.</p>
-      <a class="button button-primary" href="/#upload">Partager un document</a>
+      <p id="download-access-message">Partagez un document pour télécharger pendant 3 jours.</p>
+      <a class="button button-primary" id="download-access-action" href="/#upload">Partager un document</a>
     </div>
   </dialog>
   <footer class="site-footer">  <div class="container footer-inner"><a class="brand footer-brand" href="/">Ma<span class="brand-accent">Biblio</span></a><p>Apprendre et partager, ensemble.</p></div></footer>

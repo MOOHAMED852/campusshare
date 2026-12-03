@@ -894,6 +894,52 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(student_others["resources"][0]["id"], pending_id)
         self.assertTrue(student_others["resources"][0]["studentContribution"])
 
+    def test_student_documents_feed_includes_admin_files_and_gates_download_by_entry_point(self):
+        publication = self.admin_client.post(
+            "/api/admin/resources",
+            data={
+                "title": "Official algebra notes",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "files": (io.BytesIO(self.make_pdf()), "official-algebra.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(publication.status_code, 201, publication.get_json())
+        resource_id = publication.get_json()["id"]
+
+        self.client.delete("/api/student/session")
+        feed = self.client.get("/api/resources?studentContributions=1&limit=100").get_json()
+        self.assertEqual(feed["total"], 1)
+        resource = feed["resources"][0]
+        self.assertEqual(resource["id"], resource_id)
+        self.assertFalse(resource["studentContribution"])
+        self.assertTrue(resource["downloadLocked"])
+        self.assertTrue(resource["requiresSignIn"])
+        self.assertEqual(
+            self.client.get(resource["studentDownloadUrl"]).status_code,
+            401,
+        )
+
+        self.create_verified_student()
+        feed_resource = self.client.get(
+            "/api/resources?studentContributions=1&limit=100"
+        ).get_json()["resources"][0]
+        self.assertTrue(feed_resource["downloadLocked"])
+        self.assertFalse(feed_resource["requiresSignIn"])
+        self.assertEqual(self.client.get(feed_resource["studentDownloadUrl"]).status_code, 403)
+
+        shared = self.upload_course(filename="shared-notes.pdf", title="Shared notes")
+        self.assertEqual(shared.status_code, 201)
+        downloaded = self.client.get(feed_resource["studentDownloadUrl"])
+        self.assertEqual(downloaded.status_code, 200)
+        downloaded.close()
+
     def test_repeated_student_uploads_keep_separate_submissions_and_reuse_file_storage(self):
         self.create_verified_student()
         original_data = self.make_pdf(width=72)

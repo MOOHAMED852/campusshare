@@ -33,7 +33,7 @@
           <h1 id="detail-title"></h1>
           <p class="resource-detail-path" id="detail-path"></p>
           <p class="detail-demo-note" id="detail-demo-note" hidden></p>
-          <p class="detail-access-note" id="detail-access-note" hidden><span id="detail-access-text"></span> <a href="/#upload">Inscription / Connexion</a></p>
+          <p class="detail-access-note" id="detail-access-note" hidden><span id="detail-access-text"></span></p>
           <dl class="resource-detail-metadata">
             <div><dt>Niveau</dt><dd id="detail-level"></dd></div>
             <div><dt>Filière</dt><dd id="detail-major"></dd></div>
@@ -46,7 +46,7 @@
             <div><dt>Téléchargements</dt><dd id="detail-downloads"></dd></div>
             <div id="correction-downloads-row" hidden><dt>Téléchargements de la correction</dt><dd id="detail-correction-downloads"></dd></div>
           </dl>
-          <div class="detail-actions"><a class="button button-primary" id="detail-download">Télécharger</a><button class="button button-primary" id="detail-locked-download" type="button" data-download-locked hidden>Télécharger</button><a class="button button-secondary" id="detail-sign-in" href="/#upload" hidden>Se connecter</a><button class="button button-primary" id="detail-demo-download" type="button" disabled hidden>Disponible après approbation</button><a class="button button-secondary" id="detail-correction" hidden>Télécharger la correction</a></div>
+          <div class="detail-actions"><a class="button button-primary" id="detail-download">Télécharger</a><button class="button button-primary" id="detail-locked-download" type="button" data-download-locked hidden>Télécharger</button><button class="button button-secondary" id="detail-sign-in" type="button" data-download-requires-signin hidden>Télécharger</button><button class="button button-primary" id="detail-demo-download" type="button" disabled hidden>Disponible après approbation</button><a class="button button-secondary" id="detail-correction" hidden>Télécharger la correction</a></div>
         </div>
       </article>
     </div>
@@ -56,8 +56,8 @@
       <button class="download-access-close" type="button" aria-label="Fermer">×</button>
       <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
       <h2 id="download-access-title">Partagez un document pour télécharger</h2>
-      <p>Connectez-vous puis partagez un document : vous pourrez télécharger les documents pendant 3 jours.</p>
-      <a class="button button-primary" href="/#upload">Partager un document</a>
+      <p id="download-access-message">Partagez un document pour télécharger pendant 3 jours.</p>
+      <a class="button button-primary" id="download-access-action" href="/#upload">Partager un document</a>
     </div>
   </dialog>
   <footer class="site-footer">

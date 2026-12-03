@@ -134,9 +134,10 @@
     <section class="section resources-section" id="student-documents">
       <div class="container">
         <div class="section-heading resources-heading">
-          <div><div class="eyebrow">DOCUMENTS APPROUVÉS PARTAGÉS PAR LES ÉTUDIANTS</div><h2>DOCUMENTS PARTAGÉS PAR LES ÉTUDIANTS</h2><p>Découvrez les ressources académiques partagées par les étudiants.</p></div>
+          <div><div class="eyebrow">DOCUMENTS APPROUVÉS PARTAGÉS PAR LES ÉTUDIANTS</div><h2>DOCUMENTS PARTAGÉS PAR LES ÉTUDIANTS</h2><p>Parcourez les documents partagés par les étudiants et les PDF publiés par l’administration.</p></div>
           <a class="text-button" href="/library.html?studentContributions=1">Voir tout <span aria-hidden="true">→</span></a>
         </div>
+        <p class="download-rule-banner">Pour télécharger un document depuis cette liste, partagez d’abord un document. L’accès aux téléchargements est ensuite ouvert pendant 3 jours.</p>
         <div class="carousel-heading"><span class="gallery-count" id="home-gallery-count">Documents approuvés</span><div class="carousel-controls"><button class="carousel-arrow" id="home-prev" type="button" aria-label="Faire défiler vers la gauche" disabled>←</button><button class="carousel-arrow" id="home-next" type="button" aria-label="Faire défiler vers la droite" disabled>→</button></div></div>
         <div class="carousel-viewport" id="home-carousel" tabindex="0" aria-label="Documents partagés par les étudiants"><div class="carousel-track" id="home-resource-track"></div></div>
         <p class="empty-state" id="empty-home-resources" hidden>Aucun document approuvé n’est disponible pour le moment.</p>
@@ -215,8 +216,8 @@
       <button class="download-access-close" type="button" aria-label="Fermer">×</button>
       <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
       <h2 id="download-access-title">Partagez un document pour télécharger</h2>
-      <p>Connectez-vous puis partagez un document : vous pourrez télécharger les documents pendant 3 jours.</p>
-      <a class="button button-primary" href="/#upload">Partager un document</a>
+      <p id="download-access-message">Partagez un document pour télécharger pendant 3 jours.</p>
+      <a class="button button-primary" id="download-access-action" href="/#upload">Partager un document</a>
     </div>
   </dialog>
   <footer class="site-footer">

@@ -602,6 +602,8 @@ h1, h2, h3, p { margin-top: 0; }
 .detail-actions .button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 .detail-demo-note { margin: -12px 0 15px; color: #758398; font-size: 12px; line-height: 1.6; }
 .detail-access-note { margin: 0 0 15px; padding: 11px 13px; color: #51657b; border-radius: 8px; background: #fff5d9; font-size: 12px; line-height: 1.6; }
+.detail-access-note-blue, .download-rule-banner { padding: 12px 15px; color: #184f83; border: 1px solid #c9e2f8; border-radius: 9px; background: #eaf5ff; font-size: 12px; line-height: 1.6; }
+.download-rule-banner { margin: 0 0 15px; }
 .detail-access-note a { color: var(--blue); font-weight: 700; text-decoration: underline; }
 .resource-detail-copy { padding: 12px 3px; }
 .resource-detail-copy .eyebrow { color: var(--blue); text-transform: uppercase; }
