@@ -444,6 +444,13 @@ h1, h2, h3, p { margin-top: 0; }
 .upload-major-option span { overflow-wrap: anywhere; }
 .upload-major-placeholder { grid-column: 1 / -1; margin: 0; color: #8492a1; font-size: 10px; }
 .upload-file-label, .upload-submit, .upload-status { grid-column: 1 / -1; }
+.upload-camera-selection { grid-column: 1 / -1; padding: 11px 12px; color: var(--navy); border: 1px solid #dce4ec; border-radius: 8px; background: #f7f9fa; font-size: 11px; }
+.upload-camera-selection[hidden] { display: none; }
+.upload-camera-selection strong { display: block; margin-bottom: 7px; }
+.upload-camera-selection ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.upload-camera-selection li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.upload-camera-selection li span { min-width: 0; overflow-wrap: anywhere; color: #64758a; }
+.upload-camera-selection li button { flex: 0 0 auto; padding: 4px 8px; color: #8c3737; border: 1px solid #e7c7c7; border-radius: 6px; background: #fff; font-size: 10px; cursor: pointer; }
 .upload-submit { min-height: 43px; padding: 0 17px; color: var(--navy); background: var(--yellow); }
 .upload-submit:hover { background: #e9b92f; }
 .upload-submit:disabled { cursor: wait; opacity: .7; }

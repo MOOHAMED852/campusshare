@@ -29,6 +29,8 @@ const uploadStatus = document.querySelector("#upload-status");
 const uploadTitleInput = document.querySelector("#upload-title-input");
 const uploadFileInput = document.querySelector("#upload-file-input");
 const uploadCameraPages = document.querySelector("#upload-camera-pages");
+const uploadCameraPagesGallery = document.querySelector("#upload-camera-pages-gallery");
+const uploadCameraSelection = document.querySelector("#upload-camera-selection");
 const uploadCorrectionFile = document.querySelector("#upload-correction-file");
 const uploadCorrectionSingleWrap = document.querySelector("#correction-single-wrap");
 const uploadCorrectionBatchWrap = document.querySelector("#correction-batch-wrap");
@@ -58,6 +60,9 @@ let uploadMajorRequest = 0;
 let uploadModuleRequest = 0;
 let studentSharingEnabled = true;
 const MAX_BATCH_UPLOAD_BYTES = 40 * 1024 * 1024;
+const MAX_CAMERA_PAGES = 10;
+const MAX_CAMERA_PAGES_BYTES = 20 * 1024 * 1024;
+let cameraPageFiles = [];
 const VIDEO_FILE_EXTENSIONS = new Set([
   "3g2", "3gp", "asf", "avi", "flv", "m2v", "m2ts", "m4v", "mkv", "mov",
   "mp4", "mpeg", "mpg", "mts", "ogv", "rmvb", "ts", "vob", "webm", "wmv",
@@ -705,7 +710,7 @@ async function submitUpload(event) {
   event.preventDefault();
   const submitButton = uploadForm.querySelector("button[type='submit']");
   const documentFiles = [...uploadFileInput.files];
-  const cameraFiles = [...uploadCameraPages.files];
+  const cameraFiles = [...cameraPageFiles];
   const correctionFiles = [
     ...(uploadCorrectionFile.files[0] ? [uploadCorrectionFile.files[0]] : []),
     ...[...uploadCorrectionBatchWrap.querySelectorAll('input[type="file"]')]
@@ -719,11 +724,11 @@ async function submitUpload(event) {
     uploadStatus.textContent = "Choisissez des fichiers ou des photos pour créer un PDF, pas les deux en même temps.";
     return;
   }
-  if (cameraFiles.length > 10) {
+  if (cameraFiles.length > MAX_CAMERA_PAGES) {
     uploadStatus.textContent = "Vous pouvez ajouter jusqu’à 10 photos par document.";
     return;
   }
-  if (cameraFiles.reduce((total, file) => total + file.size, 0) > 20 * 1024 * 1024) {
+  if (cameraFiles.reduce((total, file) => total + file.size, 0) > MAX_CAMERA_PAGES_BYTES) {
     uploadStatus.textContent = "Les photos combinées ne doivent pas dépasser 20 Mo.";
     return;
   }
@@ -749,13 +754,19 @@ async function submitUpload(event) {
   try {
     const formData = new FormData(uploadForm);
     if (documentFiles.length > 1) formData.set("title", "");
-    if (cameraFiles.length) formData.delete("files");
+    if (cameraFiles.length) {
+      formData.delete("files");
+      formData.delete("cameraPages");
+      cameraFiles.forEach((file) => formData.append("cameraPages", file, file.name));
+    }
     if (uploadModule.value === "__new__") formData.set("module", uploadNewModule.value.trim());
     const response = await fetch("/api/resources", { method: "POST", body: formData });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Le serveur a répondu ${response.status}.`);
     uploadStatus.textContent = payload.message || "Document reçu. Vos téléchargements sont débloqués immédiatement, mais le document reste privé jusqu’à son approbation.";
     uploadForm.reset();
+    cameraPageFiles = [];
+    renderCameraPageSelection();
     updateUploadFileRequirement();
     await updateUploadMajors();
     updateUploadCategoryFields();
@@ -772,8 +783,55 @@ function isVideoFile(file) {
   return file.type.toLowerCase().startsWith("video/") || VIDEO_FILE_EXTENSIONS.has(extension);
 }
 
+function isCameraPageImage(file) {
+  const extension = file.name.split(".").pop().toLowerCase();
+  return ["png", "jpg", "jpeg"].includes(extension)
+    && (!file.type || ["image/png", "image/jpeg"].includes(file.type.toLowerCase()));
+}
+
+function renderCameraPageSelection() {
+  uploadCameraSelection.hidden = cameraPageFiles.length === 0;
+  if (!cameraPageFiles.length) {
+    uploadCameraSelection.replaceChildren();
+    return;
+  }
+  uploadCameraSelection.innerHTML = `
+    <strong>${cameraPageFiles.length} photo${cameraPageFiles.length > 1 ? "s" : ""} prête${cameraPageFiles.length > 1 ? "s" : ""} pour le PDF</strong>
+    <ul>${cameraPageFiles.map((file, index) => `
+      <li><span>${escapeHtml(file.name)}</span><button type="button" data-remove-camera-page="${index}" aria-label="Retirer ${escapeHtml(file.name)}">Retirer</button></li>
+    `).join("")}</ul>
+  `;
+}
+
+function addCameraPageFiles(files) {
+  if (!files.length) return;
+  if (cameraPageFiles.length + files.length > MAX_CAMERA_PAGES) {
+    uploadStatus.textContent = "Vous pouvez ajouter jusqu’à 10 photos par document.";
+    return;
+  }
+  if (files.some((file) => !isCameraPageImage(file))) {
+    uploadStatus.textContent = "Choisissez uniquement des images PNG ou JPG.";
+    return;
+  }
+  const totalBytes = [...cameraPageFiles, ...files]
+    .reduce((total, file) => total + file.size, 0);
+  if (totalBytes > MAX_CAMERA_PAGES_BYTES) {
+    uploadStatus.textContent = "Les photos combinées ne doivent pas dépasser 20 Mo.";
+    return;
+  }
+
+  cameraPageFiles.push(...files);
+  uploadFileInput.value = "";
+  uploadCameraPages.value = "";
+  uploadCameraPagesGallery.value = "";
+  uploadStatus.textContent = "Photo ajoutée. Vous pouvez en prendre une autre avant de partager.";
+  renderCameraPageSelection();
+  updateUploadFileRequirement();
+  updateUploadCorrectionInputs();
+}
+
 function updateUploadFileRequirement() {
-  uploadFileInput.required = uploadCameraPages.files.length === 0;
+  uploadFileInput.required = cameraPageFiles.length === 0;
   uploadTitleInput.required = uploadFileInput.files.length < 2;
 }
 
@@ -806,7 +864,10 @@ uploadFileInput.addEventListener("change", () => {
     uploadFileInput.value = "";
     uploadStatus.textContent = "Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.";
   } else if (files.length) {
+    cameraPageFiles = [];
     uploadCameraPages.value = "";
+    uploadCameraPagesGallery.value = "";
+    renderCameraPageSelection();
     uploadStatus.textContent = files.length > 1
       ? "Les détails académiques s’appliqueront à tous les fichiers ; chaque nom de fichier sera son titre."
       : "";
@@ -816,17 +877,20 @@ uploadFileInput.addEventListener("change", () => {
 });
 
 uploadCameraPages.addEventListener("change", () => {
-  if (uploadCameraPages.files.length > 10) {
-    uploadCameraPages.value = "";
-    uploadStatus.textContent = "Vous pouvez ajouter jusqu’à 10 photos par document.";
-  } else if (uploadCameraPages.files.length) {
-    uploadFileInput.value = "";
-    uploadStatus.textContent = "";
-  }
-  updateUploadFileRequirement();
-  updateUploadCorrectionInputs();
+  addCameraPageFiles([...uploadCameraPages.files]);
 });
 
+uploadCameraPagesGallery.addEventListener("change", () => {
+  addCameraPageFiles([...uploadCameraPagesGallery.files]);
+});
+
+uploadCameraSelection.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-remove-camera-page]");
+  if (!button) return;
+  cameraPageFiles.splice(Number(button.dataset.removeCameraPage), 1);
+  renderCameraPageSelection();
+  updateUploadFileRequirement();
+});
 document.addEventListener("click", (event) => {
   const universityButton = event.target.closest("[data-university]");
   const levelButton = event.target.closest("[data-level]");
