@@ -122,12 +122,24 @@ async function loadResource() {
     const requiresSignIn = Boolean(resource.requiresSignIn);
     const previewUrl = getSafeUrl(resource.previewUrl);
     if (resource.previewType === "pdf" && previewUrl) {
-      const frame = document.createElement("iframe");
-      frame.className = "resource-preview-frame";
-      frame.src = `${previewUrl}#page=1&view=FitH&toolbar=0&navpanes=0`;
-      frame.title = `Aperçu de ${resource.title || "document"}`;
-      frame.setAttribute("scrolling", "auto");
-      preview.append(frame);
+      const thumbnailUrl = getSafeUrl(resource.thumbnailUrl);
+      if (thumbnailUrl) {
+        const image = document.createElement("img");
+        image.className = "resource-preview-image";
+        image.src = thumbnailUrl;
+        image.alt = `Première page de ${resource.title || "document"}`;
+        image.addEventListener("error", () => {
+          image.replaceWith(document.createTextNode("Aperçu PDF indisponible."));
+        }, { once: true });
+        preview.append(image);
+      }
+      const openPdf = document.createElement("a");
+      openPdf.className = "button button-primary resource-preview-open";
+      openPdf.href = previewUrl;
+      openPdf.target = "_blank";
+      openPdf.rel = "noopener";
+      openPdf.textContent = "Ouvrir et faire défiler le PDF";
+      preview.append(openPdf);
     } else if (resource.previewType === "image" && previewUrl) {
       const image = document.createElement("img");
       image.src = previewUrl;

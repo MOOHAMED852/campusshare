@@ -280,16 +280,26 @@ function documentTypeLabel(type) {
   return labels[type] || type;
 }
 
-function resourceCover(resource) {
+function resourceCover(resource, eager = true) {
   const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
-  const previewUrl = escapeHtml(resource.previewUrl || "");
-  if (resource.previewType === "pdf" && previewUrl) {
-    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;view=FitH&amp;toolbar=0&amp;navpanes=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="eager" scrolling="auto"></iframe><span class="file-type">${fileType}</span></div>`;
-  }
-  if (resource.previewType === "image" && previewUrl) {
-    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="lazy"><span class="file-type">${fileType}</span></div>`;
+  const previewUrl = escapeHtml(resource.thumbnailUrl || resource.previewUrl || "");
+  if ((resource.previewType === "pdf" || resource.previewType === "image") && previewUrl) {
+    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}"><span class="file-type">${fileType}</span></div>`;
   }
   return `<div class="resource-cover resource-file-cover"><strong>${fileType}</strong><span>Aperçu non disponible</span></div>`;
+}
+
+function handlePreviewErrors(container) {
+  container.querySelectorAll(".resource-preview-image").forEach((image) => {
+    image.addEventListener("error", () => {
+      const cover = image.closest(".resource-cover");
+      image.remove();
+      const message = document.createElement("span");
+      message.textContent = "Aperçu indisponible";
+      cover.classList.add("resource-file-cover");
+      cover.append(message);
+    }, { once: true });
+  });
 }
 
 function documentCard(resource, studentFeed = false) {
@@ -310,7 +320,7 @@ function documentCard(resource, studentFeed = false) {
     ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
     : `<a class="resource-download" href="${studentFeed ? escapeHtml(resource.studentDownloadUrl || download) : download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
-    ${resourceCover(resource)}
+    ${resourceCover(resource, true)}
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
@@ -387,6 +397,7 @@ async function loadHomeDocuments() {
     track.innerHTML = data.resources.length
       ? data.resources.map((resource) => documentCard(resource, true)).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
+    handlePreviewErrors(track);
     empty.textContent = data.resources.length
       ? ""
       : "Exemple d’affichage : ces emplacements seront remplacés par des documents approuvés.";
@@ -526,6 +537,7 @@ async function refreshBrowse() {
     resourceQuery.set("limit", "8");
     const data = await apiJson(`/api/resources?${resourceQuery}`);
     browseResources.innerHTML = data.resources.map(documentCard).join("");
+    handlePreviewErrors(browseResources);
     const browseViewport = document.querySelector("#browse-carousel");
     browseViewport.scrollLeft = 0;
     wireCarousel(browseViewport, document.querySelector("#browse-prev"), document.querySelector("#browse-next"));

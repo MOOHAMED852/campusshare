@@ -275,6 +275,72 @@ class MaBiblioApiTests(unittest.TestCase):
         details = self.client.get(f"/api/resources/{resource_id}").get_json()["resource"]
         self.assertEqual(details["submitterName"], "real_student")
 
+    def test_pdf_thumbnail_endpoint_returns_the_first_page_as_a_png(self):
+        self.create_verified_student()
+        first_page = Image.new("RGB", (72, 72), color=(235, 25, 25))
+        second_page = Image.new("RGB", (72, 72), color=(25, 25, 235))
+        pdf_data = io.BytesIO()
+        first_page.save(
+            pdf_data,
+            format="PDF",
+            save_all=True,
+            append_images=[second_page],
+        )
+        first_page.close()
+        second_page.close()
+
+        upload = self.upload_course(filename="colored-pages.pdf", pdf_data=pdf_data.getvalue())
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        private_thumbnail = self.client.get(
+            f"/api/student/resources/{resource_id}/thumbnail"
+        )
+        self.assertEqual(private_thumbnail.status_code, 200)
+        private_thumbnail.close()
+        anonymous_client = campus_app.app.test_client()
+        self.assertEqual(
+            anonymous_client.get(f"/api/resources/{resource_id}/thumbnail").status_code,
+            404,
+        )
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        resource = self.client.get(f"/api/resources/{resource_id}").get_json()["resource"]
+        self.assertEqual(resource["thumbnailUrl"], f"/api/resources/{resource_id}/thumbnail")
+        thumbnail = self.client.get(resource["thumbnailUrl"])
+        self.assertEqual(thumbnail.status_code, 200)
+        self.assertEqual(thumbnail.mimetype, "image/png")
+        with Image.open(io.BytesIO(thumbnail.data)) as rendered:
+            rgb_image = rendered.convert("RGB")
+            try:
+                red, green, blue = rgb_image.getpixel(
+                    (rendered.width // 2, rendered.height // 2)
+                )
+            finally:
+                rgb_image.close()
+        self.assertGreater(red, blue)
+        thumbnail.close()
+
+        admin_thumbnail = self.admin_client.get(
+            f"/api/admin/resources/{resource_id}/thumbnail"
+        )
+        self.assertEqual(admin_thumbnail.status_code, 200)
+        self.assertEqual(admin_thumbnail.mimetype, "image/png")
+        admin_thumbnail.close()
+        pdf_data.close()
+
+    def test_encrypted_pdf_thumbnail_reports_that_preview_is_unavailable(self):
+        self.create_verified_student()
+        upload = self.upload_course(
+            filename="encrypted.pdf",
+            pdf_data=self.make_pdf(password="secret"),
+        )
+        self.assertEqual(upload.status_code, 201)
+        thumbnail = self.client.get(
+            f"/api/student/resources/{upload.get_json()['id']}/thumbnail"
+        )
+        self.assertEqual(thumbnail.status_code, 422)
+        self.assertIn("aperçu", thumbnail.get_json()["error"].lower())
+
     def test_admin_can_block_and_reactivate_students_without_hiding_approved_documents(self):
         student_id = self.create_verified_student()
         upload = self.upload_course()

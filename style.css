@@ -608,8 +608,9 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .resource-detail-page { min-height: calc(100vh - 130px); padding: 54px 0 70px; background: var(--canvas); }
 .resource-detail { display: grid; grid-template-columns: minmax(280px, .9fr) minmax(0, 1.1fr); gap: 42px; align-items: start; padding: 28px; border: 1px solid #e4e9ef; border-radius: 15px; background: #fff; box-shadow: 0 8px 26px rgba(18,59,101,.07); }
-.resource-detail-preview { min-height: 390px; overflow: hidden; border-radius: 10px; background: #edf4fa; }
+.resource-detail-preview { position: relative; min-height: 390px; overflow: hidden; border-radius: 10px; background: #edf4fa; }
 .resource-detail-preview iframe, .resource-detail-preview img { display: block; width: 100%; height: 480px; border: 0; object-fit: contain; background: #f0f3f7; }
+.resource-preview-open { position: absolute; right: 12px; bottom: 12px; left: 12px; justify-content: center; }
 .detail-document-cover { display: grid; min-height: 390px; padding: 35px; place-items: center; color: var(--navy); background: linear-gradient(145deg, #edf4fa, #dce9f4); font: 800 24px var(--font-display); text-align: center; }
 .detail-placeholder-cover { align-content: center; gap: 16px; }
 .detail-placeholder-cover strong { font: 700 22px var(--font-display); }

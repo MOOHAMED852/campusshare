@@ -170,7 +170,7 @@ function renderAdminResource(resource) {
   const preview = isImage
     ? `<img src="${escapeHtml(resource.previewUrl)}" alt="Aperçu administrateur : ${escapeHtml(resource.title)}">`
     : isPdf
-      ? `<iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe>`
+      ? `<img src="${escapeHtml(resource.thumbnailUrl)}" alt="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy">`
       : `<div class="admin-attachment-preview"><strong>${escapeHtml(fileType)}</strong><a href="${escapeHtml(resource.previewUrl)}" download="${fileName}">Télécharger pour vérifier</a></div>`;
   return `<article class="admin-resource">
     <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${sharingStatus}${correctionStatus}</div>

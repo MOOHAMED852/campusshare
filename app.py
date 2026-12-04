@@ -17,6 +17,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, send_from
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError, PdfReadError, PdfStreamError
+import pypdfium2 as pdfium
 from werkzeug.datastructures import FileStorage
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
@@ -746,6 +747,47 @@ def resource_file_metadata(row):
     return file_type, file_mime
 
 
+def render_pdf_thumbnail(path):
+    thumbnail_path = path.with_name(f"{path.name}.thumbnail.png")
+    if thumbnail_path.is_file():
+        return thumbnail_path
+
+    temporary_path = path.with_name(
+        f".{path.name}.{uuid.uuid4().hex}.thumbnail.png"
+    )
+    try:
+        document = pdfium.PdfDocument(str(path))
+        try:
+            if not len(document):
+                return None
+            page = document[0]
+            try:
+                width, height = page.get_size()
+                if width <= 0 or height <= 0:
+                    return None
+                scale = min(1.5, 1200 / max(width, height))
+                bitmap = page.render(scale=scale)
+                try:
+                    image = bitmap.to_pil()
+                    try:
+                        image.save(temporary_path, format="PNG", optimize=True)
+                    finally:
+                        image.close()
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            document.close()
+        temporary_path.replace(thumbnail_path)
+        return thumbnail_path
+    except pdfium.PdfiumError as error:
+        app.logger.warning("PDF thumbnail rendering failed (%s)", type(error).__name__)
+        return None
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def serialize_resource(row, include_status=False):
     file_type, file_mime = resource_file_metadata(row)
     preview_type = "pdf" if file_type == "PDF" else "image" if file_mime in INLINE_IMAGE_MIMES else "download"
@@ -769,6 +811,13 @@ def serialize_resource(row, include_status=False):
         "fileType": file_type,
         "previewType": preview_type,
         "previewUrl": f"/api/resources/{row['id']}/preview",
+        "thumbnailUrl": (
+            f"/api/resources/{row['id']}/thumbnail"
+            if preview_type == "pdf"
+            else f"/api/resources/{row['id']}/preview"
+            if preview_type == "image"
+            else None
+        ),
         "downloadUrl": f"/api/resources/{row['id']}/download",
         "studentDownloadUrl": f"/api/resources/{row['id']}/student-download",
         "viewerCount": row["viewer_count"],
@@ -1393,6 +1442,13 @@ def list_owned_resources():
     for row in rows:
         resource = serialize_resource(row, include_status=True)
         resource["previewUrl"] = f"/api/student/resources/{row['id']}/preview"
+        resource["thumbnailUrl"] = (
+            f"/api/student/resources/{row['id']}/thumbnail"
+            if resource["previewType"] == "pdf"
+            else resource["previewUrl"]
+            if resource["previewType"] == "image"
+            else None
+        )
         resource["downloadUrl"] = f"/api/student/resources/{row['id']}/download"
         resource["correctionPreviewUrl"] = (
             f"/api/student/resources/{row['id']}/correction/preview"
@@ -1826,6 +1882,7 @@ def send_resource_file(
     as_attachment,
     require_student_access=False,
     owner_only=False,
+    as_thumbnail=False,
 ):
     row = get_resource(
         resource_id,
@@ -1860,6 +1917,22 @@ def send_resource_file(
     path = UPLOAD_DIR / relative_path
     if not path.is_file():
         abort(404)
+    if as_thumbnail:
+        file_type, _ = resource_file_metadata(row)
+        if field != "file_path" or file_type != "PDF":
+            abort(404)
+        thumbnail_path = render_pdf_thumbnail(path)
+        if thumbnail_path is None:
+            return api_error("L’aperçu de la première page de ce PDF est indisponible.", 422)
+        response = send_file(
+            thumbnail_path,
+            mimetype="image/png",
+            as_attachment=False,
+            conditional=True,
+        )
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
     if as_attachment:
         with connect_db() as connection:
             count_column = "correction_download_count" if field == "correction_path" else "download_count"
@@ -1890,6 +1963,13 @@ def send_resource_file(
 @app.get("/api/resources/<int:resource_id>/preview")
 def preview_resource(resource_id):
     return send_resource_file(resource_id, "file_path", "file_name", False)
+
+
+@app.get("/api/resources/<int:resource_id>/thumbnail")
+def thumbnail_resource(resource_id):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", False, as_thumbnail=True
+    )
 
 
 @app.get("/api/resources/<int:resource_id>/download")
@@ -1925,6 +2005,14 @@ def download_student_feed_correction(resource_id):
 def preview_owned_resource(resource_id):
     return send_resource_file(
         resource_id, "file_path", "file_name", False, owner_only=True
+    )
+
+
+@app.get("/api/student/resources/<int:resource_id>/thumbnail")
+def thumbnail_owned_resource(resource_id):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", False,
+        owner_only=True, as_thumbnail=True,
     )
 
 
@@ -1986,6 +2074,13 @@ def admin_list_resources():
         resource = serialize_resource(row, include_status=True)
         resource["majors"] = group_majors[row["upload_group_id"]]
         resource["previewUrl"] = f"/api/admin/resources/{row['id']}/preview"
+        resource["thumbnailUrl"] = (
+            f"/api/admin/resources/{row['id']}/thumbnail"
+            if resource["previewType"] == "pdf"
+            else resource["previewUrl"]
+            if resource["previewType"] == "image"
+            else None
+        )
         if row["correction_path"]:
             resource["correctionPreviewUrl"] = f"/api/admin/resources/{row['id']}/correction/preview"
             resource["correctionDownloadUrl"] = f"/api/admin/resources/{row['id']}/correction/download"
@@ -2394,7 +2489,7 @@ def destroy_admin_session():
     return jsonify({"authenticated": False})
 
 
-def send_admin_file(resource_id, field, filename_field):
+def send_admin_file(resource_id, field, filename_field, as_thumbnail=False):
     error = require_admin_response()
     if error:
         return error
@@ -2405,6 +2500,21 @@ def send_admin_file(resource_id, field, filename_field):
     if not path.is_file():
         abort(404)
     file_type, file_mime = resource_file_metadata(row)
+    if as_thumbnail:
+        if field != "file_path" or file_type != "PDF":
+            abort(404)
+        thumbnail_path = render_pdf_thumbnail(path)
+        if thumbnail_path is None:
+            return api_error("L’aperçu de la première page de ce PDF est indisponible.", 422)
+        response = send_file(
+            thumbnail_path,
+            mimetype="image/png",
+            as_attachment=False,
+            conditional=True,
+        )
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
     mime_type = file_mime if field == "file_path" else "application/pdf"
     previewable = field == "correction_path" or file_type == "PDF" or mime_type in INLINE_IMAGE_MIMES
     response = send_file(
@@ -2420,6 +2530,13 @@ def send_admin_file(resource_id, field, filename_field):
 @app.get("/api/admin/resources/<int:resource_id>/preview")
 def preview_admin_resource(resource_id):
     return send_admin_file(resource_id, "file_path", "file_name")
+
+
+@app.get("/api/admin/resources/<int:resource_id>/thumbnail")
+def thumbnail_admin_resource(resource_id):
+    return send_admin_file(
+        resource_id, "file_path", "file_name", as_thumbnail=True
+    )
 
 
 @app.get("/api/admin/resources/<int:resource_id>/correction/preview")
@@ -2503,7 +2620,9 @@ def unlink_upload_if_unreferenced(relative_path):
             (relative_path, relative_path),
         ).fetchone()
     if not referenced:
-        (UPLOAD_DIR / relative_path).unlink(missing_ok=True)
+        path = UPLOAD_DIR / relative_path
+        path.unlink(missing_ok=True)
+        path.with_name(f"{path.name}.thumbnail.png").unlink(missing_ok=True)
 
 
 @app.delete("/api/admin/resources/<int:resource_id>")

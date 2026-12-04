@@ -59,14 +59,24 @@ function documentTypeLabel(type) {
 
 function resourceCover(resource, eager = true) {
   const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
-  const previewUrl = escapeHtml(resource.previewUrl || "");
-  if (resource.previewType === "pdf" && previewUrl) {
-    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;view=FitH&amp;toolbar=0&amp;navpanes=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}" scrolling="auto"></iframe><span class="file-type">${fileType}</span></div>`;
-  }
-  if (resource.previewType === "image" && previewUrl) {
-    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="lazy"><span class="file-type">${fileType}</span></div>`;
+  const previewUrl = escapeHtml(resource.thumbnailUrl || resource.previewUrl || "");
+  if ((resource.previewType === "pdf" || resource.previewType === "image") && previewUrl) {
+    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}"><span class="file-type">${fileType}</span></div>`;
   }
   return `<div class="resource-cover resource-file-cover"><strong>${fileType}</strong><span>Aperçu non disponible</span></div>`;
+}
+
+function handlePreviewErrors(container) {
+  container.querySelectorAll(".resource-preview-image").forEach((image) => {
+    image.addEventListener("error", () => {
+      const cover = image.closest(".resource-cover");
+      image.remove();
+      const message = document.createElement("span");
+      message.textContent = "Aperçu indisponible";
+      cover.classList.add("resource-file-cover");
+      cover.append(message);
+    }, { once: true });
+  });
 }
 
 function resourceCard(resource, studentFeed = false) {
@@ -167,6 +177,7 @@ async function loadResources() {
       resources.push(...nextBatch.resources);
     }
     track.innerHTML = resources.map((resource) => resourceCard(resource, studentFeed)).join("");
+    handlePreviewErrors(track);
     document.querySelector("#library-count").textContent = `${total} document${total === 1 ? "" : "s"} approuvé${total === 1 ? "" : "s"}`;
     document.querySelector("#library-empty").hidden = total > 0;
     document.querySelector("#library-page-status").textContent = total
