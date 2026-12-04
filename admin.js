@@ -129,6 +129,9 @@ function renderAdminResource(resource) {
     ? `<form class="admin-correction-form" data-id="${resource.id}"><label>Ajouter ou remplacer la correction PDF<input type="file" name="correction" accept="application/pdf,.pdf" required></label><button class="button button-secondary" type="submit">Enregistrer la correction</button></form>`
     : "";
   const correctionStatus = resource.hasCorrection ? "<span class=\"admin-correction-status\">Correction jointe</span>" : "";
+  const sharingStatus = resource.status === "approved" && resource.visibility === "private"
+    ? '<small>Retiré du partage public par l’étudiant</small>'
+    : "";
   const submitter = resource.submittedBy ? `<small>Soumis par ${escapeHtml(resource.submittedBy)}</small>` : "";
   const metadataEditor = ["pending", "approved"].includes(resource.status) && resource.submittedBy
     ? `<button class="button button-secondary" type="button" data-action="edit-metadata" data-id="${resource.id}">Modifier les informations</button>
@@ -166,7 +169,7 @@ function renderAdminResource(resource) {
       ? `<iframe src="${escapeHtml(resource.previewUrl)}#page=1&toolbar=0&navpanes=0" title="Aperçu administrateur : ${escapeHtml(resource.title)}" loading="lazy"></iframe>`
       : `<div class="admin-attachment-preview"><strong>${escapeHtml(fileType)}</strong><a href="${escapeHtml(resource.previewUrl)}" download="${fileName}">Télécharger pour vérifier</a></div>`;
   return `<article class="admin-resource">
-    <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${correctionStatus}</div>
+    <div class="admin-resource-copy"><span class="admin-resource-state state-${status}">${statusLabel}</span><h3>${escapeHtml(resource.title)}</h3><p>${path}</p><small>${fileName} · ${resource.createdAt ? new Date(resource.createdAt).toLocaleString("fr-FR") : ""}</small>${submitter}${sharingStatus}${correctionStatus}</div>
     <div class="admin-resource-preview">${preview}</div>
     <div class="admin-resource-actions">${reviewButtons}${metadataEditor}${correctionForm}<button class="button button-delete" type="button" data-action="delete" data-id="${resource.id}">Supprimer</button></div>
   </article>`;
@@ -239,13 +242,18 @@ function formatActiveTime(seconds) {
 }
 
 function renderAdminStudent(student) {
-  const presence = student.online
-    ? '<span class="admin-presence is-online">En ligne</span>'
-    : '<span class="admin-presence">Hors ligne</span>';
+  const presence = student.blocked
+    ? '<span class="admin-presence is-blocked">Compte bloqué</span>'
+    : student.online
+      ? '<span class="admin-presence is-online">En ligne</span>'
+      : '<span class="admin-presence">Hors ligne</span>';
   const verification = student.emailVerified ? "E-mail vérifié" : "E-mail non vérifié";
   const publisherControl = student.id === administratorStudentId
     ? "Administrateur principal"
     : `<button class="button button-secondary" type="button" data-action="toggle-publisher" data-student-id="${escapeHtml(student.id)}" data-enabled="${student.publisher ? "false" : "true"}">${student.publisher ? "Retirer l’accès responsable" : "Donner l’accès responsable"}</button>`;
+  const blockedControl = student.id === administratorStudentId
+    ? ""
+    : `<button class="button button-secondary" type="button" data-action="toggle-blocked" data-student-id="${escapeHtml(student.id)}" data-blocked="${student.blocked ? "false" : "true"}">${student.blocked ? "Réactiver le compte" : "Bloquer le compte"}</button>`;
   return `<tr>
     <td><strong>${escapeHtml(student.username || "—")}</strong><small>${escapeHtml(student.email)}</small></td>
     <td>${presence}<small>${escapeHtml(verification)}</small></td>
@@ -254,7 +262,7 @@ function renderAdminStudent(student) {
     <td>${escapeHtml(formatAdminDate(student.lastSeenAt))}</td>
     <td>${escapeHtml(formatActiveTime(student.activeSeconds))}</td>
     <td>${escapeHtml(student.downloadCount)}</td>
-    <td><button class="button button-secondary" type="button" data-action="view-student" data-student-id="${escapeHtml(student.id)}">Voir l’activité</button></td>
+    <td>${blockedControl}<button class="button button-secondary" type="button" data-action="view-student" data-student-id="${escapeHtml(student.id)}">Voir l’activité</button></td>
   </tr>`;
 }
 
@@ -263,7 +271,7 @@ async function loadStudents() {
     const result = await adminRequest("/api/admin/students");
     studentsPanel.innerHTML = result.students.length
       ? `<div class="admin-students-table-wrap"><table class="admin-students-table">
-          <thead><tr><th>Compte</th><th>Statut</th><th>Accès documents officiels</th><th>Dernière connexion</th><th>Dernière activité</th><th>Temps actif estimé</th><th>Téléchargements (180 j.)</th><th></th></tr></thead>
+          <thead><tr><th>Compte</th><th>Statut</th><th>Accès documents officiels</th><th>Dernière connexion</th><th>Dernière activité</th><th>Temps actif estimé</th><th>Téléchargements (180 j.)</th><th>Gestion du compte</th></tr></thead>
           <tbody>${result.students.map(renderAdminStudent).join("")}</tbody>
         </table></div>`
       : '<p class="empty-state">Aucun compte étudiant.</p>';
@@ -346,6 +354,20 @@ studentsPanel.addEventListener("click", (event) => {
       statusMessage.textContent = publisherButton.dataset.enabled === "true"
         ? "Accès responsable accordé. L’utilisateur devra se reconnecter pour ouvrir le dépôt."
         : "Accès responsable retiré.";
+      return loadStudents();
+    }).catch((error) => showError(error.message));
+  }
+  const blockedButton = event.target.closest("[data-action='toggle-blocked']");
+  if (blockedButton) {
+    const blocked = blockedButton.dataset.blocked === "true";
+    if (blocked && !window.confirm("Bloquer ce compte ? Ses documents déjà approuvés resteront visibles par tous.")) return;
+    adminRequest(`/api/admin/students/${encodeURIComponent(blockedButton.dataset.studentId)}/blocked`, {
+      method: "PUT",
+      body: JSON.stringify({ blocked }),
+    }).then(() => {
+      statusMessage.textContent = blocked
+        ? "Compte bloqué. Les documents déjà approuvés restent visibles."
+        : "Compte réactivé.";
       return loadStudents();
     }).catch((error) => showError(error.message));
   }

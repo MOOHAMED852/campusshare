@@ -89,12 +89,12 @@ def create_student_activity_blueprint(connect_db, require_admin_response, studen
         with connect_db() as connection:
             student = connection.execute(
                 """
-                SELECT email_verified_at, last_activity_ping_at, active_seconds
+                SELECT email_verified_at, is_blocked, last_activity_ping_at, active_seconds
                 FROM students WHERE id = ?
                 """,
                 (student_id,),
             ).fetchone()
-            if not student or not student["email_verified_at"]:
+            if not student or not student["email_verified_at"] or student["is_blocked"]:
                 session.pop("student_id", None)
                 return jsonify({"error": "La session étudiante n’est plus valide."}), 401
 
@@ -136,6 +136,7 @@ def create_student_activity_blueprint(connect_db, require_admin_response, studen
                 SELECT students.id, students.username, students.email,
                        students.email_verified_at, students.created_at,
                        students.last_seen_at, students.active_seconds,
+                       students.is_blocked,
                        (
                            SELECT event_type FROM student_activity_events
                            WHERE student_id = students.id
@@ -172,6 +173,7 @@ def create_student_activity_blueprint(connect_db, require_admin_response, studen
                     "activeSeconds": row["active_seconds"],
                     "downloadCount": row["download_count"],
                     "publisher": bool(row["is_publisher"]),
+                    "blocked": bool(row["is_blocked"]),
                     "online": _is_online(row["last_seen_at"], row["last_event_type"], now),
                 }
                 for row in rows

@@ -104,6 +104,122 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertIn("SameSite=Lax", response.headers["Set-Cookie"])
         self.assertTrue(self.client.get("/api/student/account").get_json()["authenticated"])
 
+    def test_student_can_remove_and_restore_public_sharing_without_losing_owner_access(self):
+        student_id = self.create_verified_student()
+        upload = self.upload_course()
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        before = self.client.get("/api/resources?studentContributions=1").get_json()
+        self.assertIn(resource_id, [resource["id"] for resource in before["resources"]])
+        hidden = self.client.put(
+            f"/api/student/resources/{resource_id}/visibility",
+            json={"visibility": "private"},
+        )
+        self.assertEqual(hidden.status_code, 200)
+        self.assertEqual(hidden.get_json()["visibility"], "private")
+
+        public_list = self.client.get("/api/resources?studentContributions=1").get_json()
+        self.assertNotIn(resource_id, [resource["id"] for resource in public_list["resources"]])
+        self.assertEqual(self.client.get(f"/api/resources/{resource_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/preview").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/resources/{resource_id}/download").status_code, 404)
+
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "UPDATE student_access_grants SET expires_at = ? WHERE student_id = ?",
+                ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), student_id),
+            )
+        owned = self.client.get("/api/student/resources").get_json()["resources"]
+        self.assertEqual(len(owned), 1)
+        self.assertEqual(owned[0]["visibility"], "private")
+        owner_preview = self.client.get(owned[0]["previewUrl"])
+        owner_download = self.client.get(owned[0]["downloadUrl"])
+        admin_preview = self.admin_client.get(f"/api/admin/resources/{resource_id}/preview")
+        self.assertEqual(owner_preview.status_code, 200)
+        self.assertEqual(owner_download.status_code, 200)
+        self.assertEqual(admin_preview.status_code, 200)
+        owner_preview.close()
+        owner_download.close()
+        admin_preview.close()
+        self.assertEqual(
+            self.admin_client.get(f"/api/student/resources/{resource_id}/preview").status_code,
+            404,
+        )
+
+        restored = self.client.put(
+            f"/api/student/resources/{resource_id}/visibility",
+            json={"visibility": "public"},
+        )
+        self.assertEqual(restored.status_code, 200)
+        after = self.client.get("/api/resources?studentContributions=1").get_json()
+        self.assertIn(resource_id, [resource["id"] for resource in after["resources"]])
+
+    def test_admin_can_block_and_reactivate_students_without_hiding_approved_documents(self):
+        student_id = self.create_verified_student()
+        upload = self.upload_course()
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        self.assertEqual(
+            self.admin_client.put(
+                f"/api/admin/students/{student_id}/publisher-role",
+                json={"enabled": True},
+            ).status_code,
+            200,
+        )
+        self.client.delete("/api/student/session")
+        login = self.client.post(
+            "/api/student/session",
+            json={"email": "student@example.com", "password": "secure-student-password"},
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(self.client.get("/api/admin/session").get_json()["role"], "publisher")
+
+        blocked = self.admin_client.put(
+            f"/api/admin/students/{student_id}/blocked",
+            json={"blocked": True},
+        )
+        self.assertEqual(blocked.status_code, 200)
+        self.assertTrue(blocked.get_json()["blocked"])
+        account = self.client.get("/api/student/account").get_json()
+        self.assertFalse(account["authenticated"])
+        self.assertTrue(account["blocked"])
+        self.assertFalse(self.client.get("/api/admin/session").get_json()["authenticated"])
+        self.assertEqual(
+            self.client.post(
+                "/api/student/session",
+                json={"email": "student@example.com", "password": "secure-student-password"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.post("/api/student/activity").status_code, 401)
+
+        public_list = self.client.get("/api/resources?studentContributions=1").get_json()
+        self.assertIn(resource_id, [resource["id"] for resource in public_list["resources"]])
+        self.assertEqual(self.client.get(f"/api/resources/{resource_id}").status_code, 200)
+
+        admin_id = self.admin_client.get("/api/admin/session").get_json()["studentId"]
+        self.assertEqual(
+            self.admin_client.put(
+                f"/api/admin/students/{admin_id}/blocked",
+                json={"blocked": True},
+            ).status_code,
+            400,
+        )
+        unblocked = self.admin_client.put(
+            f"/api/admin/students/{student_id}/blocked",
+            json={"blocked": False},
+        )
+        self.assertEqual(unblocked.status_code, 200)
+        login_after_reactivation = self.client.post(
+            "/api/student/session",
+            json={"email": "student@example.com", "password": "secure-student-password"},
+        )
+        self.assertEqual(login_after_reactivation.status_code, 200)
+
     def create_verified_student(self, email="student@example.com"):
         now = datetime.now(timezone.utc).isoformat()
         with campus_app.connect_db() as connection:
@@ -592,6 +708,136 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("fichiers vidéo ne sont pas acceptés", response.get_json()["error"])
         self.assertEqual(self.client.get("/api/resources").get_json()["total"], 0)
+
+    def test_student_can_upload_more_than_ten_files_in_one_batch(self):
+        student_id = self.create_verified_student()
+        uploads = [
+            (io.BytesIO(self.make_pdf(width=80 + index)), f"chapter-{index}.pdf")
+            for index in range(12)
+        ]
+        response = self.client.post(
+            "/api/resources",
+            data={
+                "title": "",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "files": uploads,
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 201, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["count"], 12)
+        self.assertEqual(payload["placementCount"], 12)
+        with campus_app.connect_db() as connection:
+            resources = connection.execute(
+                """
+                SELECT title, file_name, status, upload_group_id
+                FROM resources WHERE owner_id = ? ORDER BY id
+                """,
+                (student_id,),
+            ).fetchall()
+            grants = connection.execute(
+                """
+                SELECT COUNT(*) FROM student_access_grants
+                WHERE student_id = ? AND grant_type = 'submission'
+                """,
+                (student_id,),
+            ).fetchone()[0]
+        self.assertEqual(len(resources), 12)
+        self.assertEqual({row["status"] for row in resources}, {"pending"})
+        self.assertEqual(
+            {row["title"] for row in resources},
+            {f"chapter-{index}" for index in range(12)},
+        )
+        self.assertEqual(len({row["upload_group_id"] for row in resources}), 12)
+        self.assertEqual(grants, 12)
+
+    def test_student_file_batch_is_rejected_atomically_when_it_contains_a_video(self):
+        self.create_verified_student()
+        response = self.client.post(
+            "/api/resources",
+            data={
+                "title": "",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Courses",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Course",
+                "files": [
+                    (io.BytesIO(self.make_pdf()), "valid-notes.pdf"),
+                    (io.BytesIO(b"video data"), "lecture.mp4"),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("fichiers vidéo ne sont pas acceptés", response.get_json()["error"])
+        with campus_app.connect_db() as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM resources").fetchone()[0],
+                0,
+            )
+        self.assertEqual(list(campus_app.UPLOAD_DIR.iterdir()), [])
+
+    def test_student_exam_batch_accepts_a_separate_correction_for_each_file(self):
+        self.create_verified_student()
+        response = self.client.post(
+            "/api/resources",
+            data={
+                "title": "",
+                "academicLevel": "Licence",
+                "major": "Computer Science",
+                "category": "Exams",
+                "academicYear": "2025–2026",
+                "semester": "S1",
+                "module": "Linear Algebra",
+                "documentType": "Exam",
+                "examType": "Normal Session",
+                "files": [
+                    (io.BytesIO(self.make_pdf(width=80)), "exam-one.pdf"),
+                    (io.BytesIO(self.make_pdf(width=90)), "exam-two.pdf"),
+                ],
+                "correction_0": (io.BytesIO(self.make_pdf(width=100)), "solution-one.pdf"),
+                "correction_1": (io.BytesIO(self.make_pdf(width=110)), "solution-two.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 201, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["count"], 2)
+        with campus_app.connect_db() as connection:
+            rows = connection.execute(
+                """
+                SELECT file_name, correction_name, correction_path
+                FROM resources WHERE owner_id IS NOT NULL ORDER BY id
+                """
+            ).fetchall()
+        self.assertEqual(
+            [(row["file_name"], row["correction_name"]) for row in rows],
+            [
+                ("exam-one.pdf", "solution-one.pdf"),
+                ("exam-two.pdf", "solution-two.pdf"),
+            ],
+        )
+        self.assertNotEqual(rows[0]["correction_path"], rows[1]["correction_path"])
+        for resource_id in payload["resourceIds"]:
+            preview = self.admin_client.get(
+                f"/api/admin/resources/{resource_id}/correction/preview"
+            )
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(len(PdfReader(io.BytesIO(preview.data)).pages), 1)
+            preview.close()
 
     def test_legacy_jpg_metadata_is_inferred_for_student_thumbnails(self):
         self.create_verified_student()

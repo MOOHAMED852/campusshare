@@ -44,7 +44,8 @@ DOCUMENT_TYPES = {
 }
 ACADEMIC_YEARS = ("2025–2026", "2024–2025", "2023–2024", "2022–2023")
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-MAX_REQUEST_BYTES = 2 * MAX_UPLOAD_BYTES + 1024 * 1024
+MAX_BATCH_UPLOAD_BYTES = 40 * 1024 * 1024
+MAX_REQUEST_BYTES = MAX_BATCH_UPLOAD_BYTES + 1024 * 1024
 MAX_CAMERA_PAGES = 10
 MAX_CAMERA_IMAGE_PIXELS = 40_000_000
 VIDEO_EXTENSIONS = frozenset((
@@ -225,6 +226,7 @@ def initialize_db():
                 email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 email_verified_at TEXT,
+                is_blocked INTEGER NOT NULL DEFAULT 0,
                 verification_token_hash TEXT,
                 verification_expires_at TEXT,
                 password_reset_token_hash TEXT,
@@ -261,6 +263,7 @@ def initialize_db():
                 correction_path TEXT,
                 correction_name TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
+                visibility TEXT NOT NULL DEFAULT 'public',
                 viewer_count INTEGER NOT NULL DEFAULT 0,
                 download_count INTEGER NOT NULL DEFAULT 0,
                 correction_download_count INTEGER NOT NULL DEFAULT 0,
@@ -285,6 +288,10 @@ def initialize_db():
         }
         if "username" not in student_columns:
             connection.execute("ALTER TABLE students ADD COLUMN username TEXT")
+        if "is_blocked" not in student_columns:
+            connection.execute(
+                "ALTER TABLE students ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0"
+            )
         if "password_reset_token_hash" not in student_columns:
             connection.execute("ALTER TABLE students ADD COLUMN password_reset_token_hash TEXT")
         if "password_reset_expires_at" not in student_columns:
@@ -301,6 +308,7 @@ def initialize_db():
                 "ALTER TABLE resources ADD COLUMN correction_download_count INTEGER NOT NULL DEFAULT 0"
             )
         resource_migrations = {
+            "visibility": "TEXT NOT NULL DEFAULT 'public'",
             "owner_id": "INTEGER REFERENCES students(id)",
             "access_grant_id": "INTEGER REFERENCES student_access_grants(id)",
             "file_sha256": "TEXT",
@@ -339,6 +347,10 @@ def initialize_db():
         connection.execute("CREATE INDEX IF NOT EXISTS resources_file_sha256 ON resources (file_sha256)")
         connection.execute("CREATE INDEX IF NOT EXISTS resources_file_size ON resources (file_size)")
         connection.execute("CREATE INDEX IF NOT EXISTS resources_upload_group_id ON resources (upload_group_id)")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS resources_visibility_public_browse "
+            "ON resources (visibility, status, academic_level, major, category, academic_year, semester, module)"
+        )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS student_access_grants_source_resource "
             "ON student_access_grants (source_resource_id, grant_type)"
@@ -434,12 +446,13 @@ def require_admin():
         return False
     with connect_db() as connection:
         student = connection.execute(
-            "SELECT email, email_verified_at FROM students WHERE id = ?",
+            "SELECT email, email_verified_at, is_blocked FROM students WHERE id = ?",
             (student_id,),
         ).fetchone()
     return bool(
         student
         and student["email_verified_at"]
+        and not student["is_blocked"]
         and student["email"].strip().lower() == admin_email
     )
 
@@ -466,7 +479,9 @@ def require_publisher():
             SELECT 1
             FROM official_publishers
             JOIN students ON students.id = official_publishers.student_id
-            WHERE official_publishers.student_id = ? AND students.email_verified_at IS NOT NULL
+            WHERE official_publishers.student_id = ?
+              AND students.email_verified_at IS NOT NULL
+              AND students.is_blocked = 0
             """,
             (student_id,),
         ).fetchone()
@@ -502,15 +517,17 @@ def student_account_status(student_id):
     now = datetime.now(timezone.utc).isoformat()
     with connect_db() as connection:
         student = connection.execute(
-            "SELECT id,username,email,email_verified_at FROM students WHERE id = ?",
+            "SELECT id,username,email,email_verified_at,is_blocked FROM students WHERE id = ?",
             (student_id,),
         ).fetchone()
         if not student:
             return {"authenticated": False}
+        if student["is_blocked"]:
+            return {"authenticated": False, "blocked": True}
         approved_count = connection.execute(
             """
             SELECT COUNT(DISTINCT file_sha256) FROM resources
-            WHERE owner_id = ? AND status = 'approved'
+            WHERE owner_id = ? AND status = 'approved' AND visibility = 'public'
               AND access_grant_id IS NULL AND file_sha256 IS NOT NULL
             """,
             (student_id,),
@@ -552,7 +569,7 @@ def grant_eligible_student_access(connection, student_id):
             """
             SELECT MIN(id) AS resource_id, file_sha256
             FROM resources
-            WHERE owner_id = ? AND status = 'approved'
+            WHERE owner_id = ? AND status = 'approved' AND visibility = 'public'
               AND access_grant_id IS NULL AND file_sha256 IS NOT NULL
             GROUP BY file_sha256
             ORDER BY MIN(id)
@@ -732,6 +749,7 @@ def serialize_resource(row, include_status=False):
         "viewerCount": row["viewer_count"],
         "downloadCount": row["download_count"],
         "correctionDownloadCount": row["correction_download_count"],
+        "visibility": row["visibility"],
         "createdAt": row["created_at"],
         "hasCorrection": bool(row["correction_path"]),
         "correctionPreviewUrl": f"/api/resources/{row['id']}/correction/preview" if row["correction_path"] else None,
@@ -747,10 +765,15 @@ def serialize_resource(row, include_status=False):
     return result
 
 
-def get_resource(resource_id, approved_only=True):
+def get_resource(resource_id, approved_only=True, public_only=True):
+    conditions = ["id = ?"]
+    if approved_only:
+        conditions.append("status = 'approved'")
+    if public_only:
+        conditions.append("visibility = 'public'")
     with connect_db() as connection:
         row = connection.execute(
-            "SELECT * FROM resources WHERE id = ?" + (" AND status = 'approved'" if approved_only else ""),
+            f"SELECT * FROM resources WHERE {' AND '.join(conditions)}",
             (resource_id,),
         ).fetchone()
     return row
@@ -1270,13 +1293,15 @@ def create_student_session():
     with connect_db() as connection:
         student = connection.execute(
             """
-            SELECT id,email,password_hash,email_verified_at FROM students
+            SELECT id,email,password_hash,email_verified_at,is_blocked FROM students
             WHERE email = ? OR username = ? COLLATE NOCASE
             """,
             (normalized_identifier, identifier),
         ).fetchone()
     if not student or not check_password_hash(student["password_hash"], password):
         return api_error("Adresse e-mail ou mot de passe incorrect.", 401)
+    if student["is_blocked"]:
+        return api_error("Ce compte a été bloqué par l’administration.", 403)
     if not student["email_verified_at"]:
         return api_error("Vérifiez votre adresse e-mail avant de vous connecter.", 403)
     session.clear()
@@ -1312,6 +1337,82 @@ def destroy_student_session():
     return jsonify({"authenticated": False})
 
 
+@app.get("/api/student/resources")
+def list_owned_resources():
+    student_id = student_session_id()
+    if student_id is None:
+        return api_error("Connectez-vous pour consulter vos documents.", 401)
+    if not student_account_status(student_id)["authenticated"]:
+        session.pop("student_id", None)
+        return api_error("La session étudiant est invalide. Connectez-vous de nouveau.", 401)
+
+    with connect_db() as connection:
+        rows = connection.execute(
+            f"""
+            SELECT MIN(id) AS id, title, academic_level, major, category, academic_year,
+                   semester, module, document_type, exam_type, file_path, file_name,
+                   correction_path, correction_name, status, visibility, viewer_count,
+                   download_count, correction_download_count, owner_id, access_grant_id,
+                   file_sha256, file_name_normalized, page_count, file_size, upload_group_id,
+                   created_at, file_type, file_mime,
+                   REPLACE(GROUP_CONCAT(DISTINCT NULLIF(major, '')), ',', ', ') AS major_names
+            FROM resources
+            WHERE owner_id = ?
+            GROUP BY {resource_group_key_sql()}
+            ORDER BY created_at DESC, id DESC
+            """,
+            (student_id,),
+        ).fetchall()
+
+    resources = []
+    for row in rows:
+        resource = serialize_resource(row, include_status=True)
+        resource["previewUrl"] = f"/api/student/resources/{row['id']}/preview"
+        resource["downloadUrl"] = f"/api/student/resources/{row['id']}/download"
+        resource["correctionPreviewUrl"] = (
+            f"/api/student/resources/{row['id']}/correction/preview"
+            if row["correction_path"] else None
+        )
+        resource["correctionDownloadUrl"] = (
+            f"/api/student/resources/{row['id']}/correction/download"
+            if row["correction_path"] else None
+        )
+        resources.append(resource)
+    return jsonify({"resources": resources})
+
+
+@app.put("/api/student/resources/<int:resource_id>/visibility")
+def update_owned_resource_visibility(resource_id):
+    student_id = student_session_id()
+    if student_id is None:
+        return api_error("Connectez-vous pour modifier le partage de vos documents.", 401)
+    if not student_account_status(student_id)["authenticated"]:
+        session.pop("student_id", None)
+        return api_error("La session étudiant est invalide. Connectez-vous de nouveau.", 401)
+
+    visibility = (request.get_json(silent=True) or {}).get("visibility")
+    if visibility not in ("public", "private"):
+        return api_error("La visibilité doit être public ou private.")
+
+    with connect_db() as connection:
+        resource = connection.execute(
+            """
+            SELECT owner_id, status, upload_group_id
+            FROM resources WHERE id = ?
+            """,
+            (resource_id,),
+        ).fetchone()
+        if not resource or resource["owner_id"] != student_id:
+            return api_error("Ressource introuvable.", 404)
+        if resource["status"] != "approved":
+            return api_error("Seuls les documents approuvés peuvent être partagés ou retirés du partage.", 409)
+        connection.execute(
+            "UPDATE resources SET visibility = ? WHERE upload_group_id = ? AND owner_id = ?",
+            (visibility, resource["upload_group_id"], student_id),
+        )
+    return jsonify({"id": resource_id, "visibility": visibility})
+
+
 @app.get("/api/filters")
 def get_filters():
     level = request.args.get("academicLevel", "")
@@ -1319,7 +1420,7 @@ def get_filters():
     category = normalize_category(request.args.get("category")) if request.args.get("category") else ""
     if request.args.get("category") and not category:
         return api_error("Catégorie de ressource inconnue.")
-    clauses = ["status = 'approved'"]
+    clauses = ["status = 'approved'", "visibility = 'public'"]
     parameters = []
     for column, value in (
         ("academic_level", level),
@@ -1364,7 +1465,7 @@ def list_resources():
         ("document_type", "documentType"),
         ("exam_type", "examType"),
     )
-    clauses = ["status = 'approved'"]
+    clauses = ["status = 'approved'", "visibility = 'public'"]
     parameters = []
     student_contributions_feed = request.args.get("studentContributions", "").strip().lower() in ("1", "true")
     if normalized:
@@ -1441,8 +1542,7 @@ def list_resources():
 
 @app.post("/api/resources")
 def upload_resource():
-    file_path = correction_path = None
-    file_created = correction_created = False
+    stored_paths = []
     try:
         student_id = student_session_id()
         if student_id is None:
@@ -1463,37 +1563,68 @@ def upload_resource():
             selected_majors = [major] if major else []
         if not selected_majors and not general_document:
             return api_error("Sélectionnez au moins une filière.")
-        form = request.form.copy()
-        form["major"] = selected_majors[0] if selected_majors else ""
-        values = validate_resource_form(form)
-        resource_majors = [""] if general_document else selected_majors
+
         correction_file = request.files.get("correction")
-        if correction_file and correction_file.filename and values["category"] != "Exams":
-            return api_error("Une correction PDF supplémentaire n’est acceptée que pour les examens.")
         camera_pages = [
             upload for upload in request.files.getlist("cameraPages")
             if upload.filename
         ]
-        document_file = request.files.get("file")
-        if camera_pages and document_file and document_file.filename:
-            return api_error("Choisissez soit un fichier, soit des photos prises avec l’appareil.")
+        uploads = [
+            upload for upload in request.files.getlist("files")
+            if upload.filename
+        ]
+        if not uploads:
+            single_file = request.files.get("file")
+            uploads = [single_file] if single_file and single_file.filename else []
+        if camera_pages and uploads:
+            return api_error("Choisissez soit des fichiers, soit des photos prises avec l’appareil.")
         if camera_pages:
             camera_pdf = create_camera_pages_pdf(camera_pages)
-            document_file = FileStorage(
+            uploads = [FileStorage(
                 stream=io.BytesIO(camera_pdf),
                 filename="camera-pages.pdf",
                 content_type="application/pdf",
-            )
-        (
-            file_path, file_name, file_sha256, page_count, file_type, file_mime,
-            file_created,
-        ) = store_document(document_file)
-        file_size = (UPLOAD_DIR / file_path).stat().st_size
-        correction_name = None
-        if correction_file and correction_file.filename:
-            correction_path, correction_name, _, _, correction_created = store_pdf(correction_file)
+            )]
+        if not uploads:
+            return api_error("Sélectionnez au moins un document.")
+        correction_uploads = {}
+        if len(uploads) > 1:
+            if correction_file and correction_file.filename:
+                return api_error("En envoi groupé, ajoutez une correction séparée pour chaque examen concerné.")
+            for index in range(len(uploads)):
+                indexed_corrections = [
+                    item for item in request.files.getlist(f"correction_{index}")
+                    if item.filename
+                ]
+                if len(indexed_corrections) > 1:
+                    return api_error("Une seule correction PDF peut être ajoutée par examen.")
+                if indexed_corrections:
+                    correction_uploads[index] = indexed_corrections[0]
+        elif correction_file and correction_file.filename:
+            correction_uploads[0] = correction_file
+
+        form = request.form.copy()
+        form["major"] = selected_majors[0] if selected_majors else ""
+        if len(uploads) > 1:
+            form["bulk"] = "1"
+            form["title"] = ""
+        values = validate_resource_form(form)
+        if correction_uploads and values["category"] != "Exams":
+            return api_error("Une correction PDF supplémentaire n’est acceptée que pour les examens.")
+        resource_majors = [""] if general_document else selected_majors
+
+        correction_details = {}
+        for index, correction_upload in correction_uploads.items():
+            correction_path, correction_name, _, _, correction_created = store_pdf(correction_upload)
+            if correction_created:
+                stored_paths.append(correction_path)
+            correction_size = (UPLOAD_DIR / correction_path).stat().st_size
+            correction_details[index] = (correction_path, correction_name, correction_size)
+
         created_at = datetime.now(timezone.utc).isoformat()
-        upload_group_id = uuid.uuid4().hex
+        resource_ids = []
+        page_counts = []
+        access_until_values = []
         try:
             with connect_db() as connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -1519,60 +1650,85 @@ def upload_resource():
                     }
                     if existing_modules and values["module"] not in existing_modules:
                         raise ValueError("Choisissez un module existant dans les filières sélectionnées.")
-                resource_ids = []
-                for major in resource_majors:
-                    cursor = connection.execute(
-                        """
-                        INSERT INTO resources (
-                            title, academic_level, major, category, academic_year, semester,
-                            module, document_type, exam_type, file_path, file_name,
-                            correction_path, correction_name, owner_id, file_sha256,
-                            file_name_normalized, page_count, file_size, file_type, file_mime,
-                            upload_group_id, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            values["title"], values["academic_level"], major, values["category"],
-                            values["academic_year"], values["semester"], values["module"],
-                            values["document_type"], values["exam_type"], file_path, file_name,
-                            correction_path, correction_name, student_id, file_sha256,
-                            normalized_filename(file_name), page_count, file_size, file_type, file_mime,
-                            upload_group_id, created_at,
-                        ),
+                total_upload_bytes = 0
+                for upload in uploads:
+                    upload_index = len(page_counts)
+                    correction_path, correction_name, correction_size = correction_details.get(
+                        upload_index,
+                        (None, None, 0),
                     )
-                    resource_ids.append(cursor.lastrowid)
-                resource_id = resource_ids[0]
-                access_until = grant_submission_access(connection, student_id, resource_id)
+                    (
+                        file_path, file_name, file_sha256, page_count, file_type, file_mime,
+                        file_created,
+                    ) = store_document(upload, connection)
+                    if file_created:
+                        stored_paths.append(file_path)
+                    file_size = (UPLOAD_DIR / file_path).stat().st_size
+                    total_upload_bytes += file_size + correction_size
+                    if total_upload_bytes > MAX_BATCH_UPLOAD_BYTES:
+                        raise ValueError("La taille totale des fichiers ne doit pas dépasser 40 Mo.")
+
+                    file_title = values["title"] or Path(file_name).stem[:180]
+                    upload_group_id = uuid.uuid4().hex
+                    file_resource_ids = []
+                    for major in resource_majors:
+                        cursor = connection.execute(
+                            """
+                            INSERT INTO resources (
+                                title, academic_level, major, category, academic_year, semester,
+                                module, document_type, exam_type, file_path, file_name,
+                                correction_path, correction_name, owner_id, file_sha256,
+                                file_name_normalized, page_count, file_size, file_type, file_mime,
+                                upload_group_id, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                file_title, values["academic_level"], major, values["category"],
+                                values["academic_year"], values["semester"], values["module"],
+                                values["document_type"], values["exam_type"], file_path, file_name,
+                                correction_path, correction_name, student_id, file_sha256,
+                                normalized_filename(file_name), page_count, file_size, file_type, file_mime,
+                                upload_group_id, created_at,
+                            ),
+                        )
+                        file_resource_ids.append(cursor.lastrowid)
+                    resource_ids.extend(file_resource_ids)
+                    access_until_values.append(
+                        grant_submission_access(connection, student_id, file_resource_ids[0])
+                    )
+                    page_counts.append(page_count)
         except Exception:
-            if file_created and file_path:
-                unlink_upload_if_unreferenced(file_path)
-            if correction_created and correction_path:
-                unlink_upload_if_unreferenced(correction_path)
+            for relative_path in stored_paths:
+                unlink_upload_if_unreferenced(relative_path)
             raise
+
+        document_count = len(uploads)
+        access_until = max(access_until_values)
+        document_label = "document" if document_count == 1 else "documents"
+        received_label = "reçu" if document_count == 1 else "reçus"
+        if general_document:
+            placement_message = "sans filière ni module."
+        else:
+            placement_message = f"dans {len(selected_majors)} filière(s)."
         return jsonify({
             "message": (
-                (
-                    "Document général reçu sans filière ni module. "
-                    if general_document
-                    else f"Document reçu pour {len(selected_majors)} filière(s). "
-                )
-                + "Votre accès aux téléchargements est activé pendant 72 heures. "
-                + "Le document reste privé jusqu’à son approbation par l’administrateur."
+                f"{document_count} {document_label} {received_label} {placement_message} "
+                "Votre accès aux téléchargements est activé pendant 72 heures. "
+                "Les documents restent privés jusqu’à leur approbation par l’administrateur."
             ),
             "status": "pending",
-            "id": resource_id,
+            "id": resource_ids[0],
             "resourceIds": resource_ids,
-            "count": 1,
+            "count": document_count,
             "placementCount": len(resource_ids),
             "majorCount": len(selected_majors),
-            "pageCount": page_count,
+            "pageCount": page_counts[0] if document_count == 1 else None,
+            "pageCounts": page_counts,
             "accessUntil": access_until,
         }), 201
     except ValueError as error:
-        if file_created and file_path:
-            unlink_upload_if_unreferenced(file_path)
-        if correction_created and correction_path:
-            unlink_upload_if_unreferenced(correction_path)
+        for relative_path in stored_paths:
+            unlink_upload_if_unreferenced(relative_path)
         return api_error(str(error))
 
 
@@ -1586,6 +1742,7 @@ def resource_details(resource_id):
             SELECT resources.*
             FROM resources
             WHERE resources.id = ? AND resources.status = 'approved'
+              AND resources.visibility = 'public'
             """,
             (resource_id,),
         ).fetchone()
@@ -1602,6 +1759,7 @@ def resource_details(resource_id):
                     SELECT REPLACE(GROUP_CONCAT(DISTINCT related.major), ',', ', ')
                     FROM resources AS related
                     WHERE related.status = 'approved'
+                      AND related.visibility = 'public'
                       AND {related_resource_key} = {resource_key}
                 ) AS major_names
             FROM resources
@@ -1627,17 +1785,33 @@ def resource_details(resource_id):
     return jsonify({"resource": resource})
 
 
-def send_resource_file(resource_id, field, filename_field, as_attachment, require_student_access=False):
-    row = get_resource(resource_id)
+def send_resource_file(
+    resource_id,
+    field,
+    filename_field,
+    as_attachment,
+    require_student_access=False,
+    owner_only=False,
+):
+    row = get_resource(
+        resource_id,
+        approved_only=not owner_only,
+        public_only=not owner_only,
+    )
     if not row:
         abort(404)
     student_id = student_session_id()
     student_signed_in = student_id is not None and student_account_status(student_id)["authenticated"]
     if student_id is not None and not student_signed_in:
         session.pop("student_id", None)
+    if owner_only:
+        if not student_signed_in:
+            return api_error("Connectez-vous avec le compte étudiant propriétaire du document.", 401)
+        if row["owner_id"] != student_id:
+            abort(404)
     if as_attachment and not student_signed_in:
         return api_error("Connectez-vous avec un compte étudiant vérifié pour télécharger un document.", 401)
-    if row["owner_id"] is not None or (as_attachment and require_student_access):
+    if not owner_only and (row["owner_id"] is not None or (as_attachment and require_student_access)):
         if student_id is None or not student_signed_in:
             return api_error("Connectez-vous pour accéder aux documents partagés par les étudiants.", 401)
         if not has_student_download_access(student_id):
@@ -1655,10 +1829,11 @@ def send_resource_file(resource_id, field, filename_field, as_attachment, requir
     if as_attachment:
         with connect_db() as connection:
             count_column = "correction_download_count" if field == "correction_path" else "download_count"
-            connection.execute(
-                f"UPDATE resources SET {count_column} = {count_column} + 1 WHERE upload_group_id = ? AND status = 'approved'",
-                (row["upload_group_id"],),
-            )
+            if row["status"] == "approved" and row["visibility"] == "public":
+                connection.execute(
+                    f"UPDATE resources SET {count_column} = {count_column} + 1 WHERE upload_group_id = ? AND status = 'approved' AND visibility = 'public'",
+                    (row["upload_group_id"],),
+                )
             record_student_activity(
                 connection,
                 student_id,
@@ -1712,9 +1887,37 @@ def download_student_feed_correction(resource_id):
     )
 
 
+@app.get("/api/student/resources/<int:resource_id>/preview")
+def preview_owned_resource(resource_id):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", False, owner_only=True
+    )
+
+
+@app.get("/api/student/resources/<int:resource_id>/download")
+def download_owned_resource(resource_id):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", True, owner_only=True
+    )
+
+
+@app.get("/api/student/resources/<int:resource_id>/correction/preview")
+def preview_owned_correction(resource_id):
+    return send_resource_file(
+        resource_id, "correction_path", "correction_name", False, owner_only=True
+    )
+
+
+@app.get("/api/student/resources/<int:resource_id>/correction/download")
+def download_owned_correction(resource_id):
+    return send_resource_file(
+        resource_id, "correction_path", "correction_name", True, owner_only=True
+    )
+
+
 @app.errorhandler(413)
 def request_too_large(_error):
-    return api_error("La requête est trop volumineuse. Chaque document doit faire 20 Mo ou moins.", 413)
+    return api_error("La requête dépasse la limite de 40 Mo au total (20 Mo maximum par fichier).", 413)
 
 
 @app.get("/api/admin/resources")
@@ -1791,7 +1994,7 @@ def update_student_submission_metadata(resource_id):
     with connect_db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         resource = connection.execute(
-            "SELECT owner_id, status, upload_group_id FROM resources WHERE id = ?",
+            "SELECT owner_id, status, visibility, upload_group_id FROM resources WHERE id = ?",
             (resource_id,),
         ).fetchone()
         if not resource:
@@ -1851,8 +2054,8 @@ def update_student_submission_metadata(resource_id):
                         correction_path, correction_name, viewer_count, download_count,
                         correction_download_count, status, owner_id, access_grant_id,
                         file_sha256, file_name_normalized, page_count, file_size, file_type,
-                        file_mime, upload_group_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        file_mime, visibility, upload_group_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         values["title"], values["academic_level"], major, values["category"],
@@ -1865,7 +2068,7 @@ def update_student_submission_metadata(resource_id):
                         source_row["access_grant_id"], source_row["file_sha256"],
                         source_row["file_name_normalized"], source_row["page_count"],
                         source_row["file_size"], source_row["file_type"], source_row["file_mime"],
-                        resource["upload_group_id"], source_row["created_at"],
+                        source_row["visibility"], resource["upload_group_id"], source_row["created_at"],
                     ),
                 )
                 kept_ids.append(cursor.lastrowid)
@@ -2081,6 +2284,37 @@ def set_publisher_role(student_id):
     return jsonify({"studentId": student_id, "publisher": enabled})
 
 
+@app.put("/api/admin/students/<int:student_id>/blocked")
+def set_student_blocked(student_id):
+    error = require_admin_response()
+    if error:
+        return error
+    blocked = (request.get_json(silent=True) or {}).get("blocked")
+    if not isinstance(blocked, bool):
+        return api_error("La valeur blocked doit être vraie ou fausse.")
+
+    admin_id = student_session_id()
+    admin_email = os.environ.get("MABIBLIO_ADMIN_EMAIL", "").strip().lower()
+    with connect_db() as connection:
+        student = connection.execute(
+            "SELECT email FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        if not student:
+            return api_error("Ce compte étudiant est introuvable.", 404)
+        if student_id == admin_id or student["email"].strip().lower() == admin_email:
+            return api_error("Le compte administrateur principal ne peut pas être bloqué.")
+        connection.execute(
+            """
+            UPDATE students
+            SET is_blocked = ?, last_activity_ping_at = NULL
+            WHERE id = ?
+            """,
+            (int(blocked), student_id),
+        )
+    return jsonify({"studentId": student_id, "blocked": blocked})
+
+
 @app.get("/api/admin/public-info")
 def get_admin_public_info():
     contact_email = (
@@ -2106,7 +2340,7 @@ def send_admin_file(resource_id, field, filename_field):
     error = require_admin_response()
     if error:
         return error
-    row = get_resource(resource_id, approved_only=False)
+    row = get_resource(resource_id, approved_only=False, public_only=False)
     if not row or not row[field]:
         abort(404)
     path = UPLOAD_DIR / row[field]
@@ -2180,7 +2414,7 @@ def add_correction(resource_id):
     error = require_admin_response()
     if error:
         return error
-    row = get_resource(resource_id, approved_only=False)
+    row = get_resource(resource_id, approved_only=False, public_only=False)
     if not row:
         return api_error("Ressource introuvable.", 404)
     if row["category"] != "Exams":
@@ -2219,7 +2453,7 @@ def delete_resource(resource_id):
     error = require_admin_response()
     if error:
         return error
-    row = get_resource(resource_id, approved_only=False)
+    row = get_resource(resource_id, approved_only=False, public_only=False)
     if not row:
         return api_error("Ressource introuvable.", 404)
     with connect_db() as connection:

@@ -26,8 +26,12 @@ const academicError = document.querySelector("#academic-error");
 const homeResourceError = document.querySelector("#home-resource-error");
 const uploadForm = document.querySelector("#upload-form");
 const uploadStatus = document.querySelector("#upload-status");
+const uploadTitleInput = document.querySelector("#upload-title-input");
 const uploadFileInput = document.querySelector("#upload-file-input");
 const uploadCameraPages = document.querySelector("#upload-camera-pages");
+const uploadCorrectionFile = document.querySelector("#upload-correction-file");
+const uploadCorrectionSingleWrap = document.querySelector("#correction-single-wrap");
+const uploadCorrectionBatchWrap = document.querySelector("#correction-batch-wrap");
 const uploadLevel = document.querySelector("#upload-level");
 const uploadMajorOptions = document.querySelector("#upload-major-options");
 const uploadMajorList = document.querySelector("#upload-major-list");
@@ -42,6 +46,7 @@ const uploadExamType = document.querySelector("#upload-exam-type");
 const studentAuthView = document.querySelector("#student-auth-view");
 const studentAccountView = document.querySelector("#student-account-view");
 const studentAuthStatus = document.querySelector("#student-auth-status");
+const studentOwnedDocumentsList = document.querySelector("#student-owned-documents-list");
 const headerAccount = document.querySelector("#header-account");
 const menuToggle = document.querySelector(".menu-toggle");
 const mainNav = document.querySelector(".main-nav");
@@ -51,6 +56,7 @@ let academicYears = [];
 let currentWizardStep = 0;
 let uploadMajorRequest = 0;
 let uploadModuleRequest = 0;
+const MAX_BATCH_UPLOAD_BYTES = 40 * 1024 * 1024;
 const VIDEO_FILE_EXTENSIONS = new Set([
   "3g2", "3gp", "asf", "avi", "flv", "m2v", "m2ts", "m4v", "mkv", "mov",
   "mp4", "mpeg", "mpg", "mts", "ogv", "rmvb", "ts", "vob", "webm", "wmv",
@@ -109,7 +115,11 @@ function renderStudentAccount(account) {
   studentAccountView.hidden = !authenticated;
   uploadForm.hidden = !authenticated;
   headerAccount.textContent = authenticated ? "Mon compte" : "Inscription / Connexion";
-  if (!authenticated) return;
+  if (!authenticated) {
+    studentOwnedDocumentsList.replaceChildren();
+    if (account.blocked) showStudentAuthMessage("Ce compte a été bloqué par l’administration.", true);
+    return;
+  }
 
   document.querySelector("#student-account-username").textContent = account.username || "Étudiant";
   document.querySelector("#student-account-email").textContent = account.email;
@@ -122,6 +132,51 @@ function renderStudentAccount(account) {
     accessMessage.textContent = `Prochain accès prévu à partir du ${starts}. Vous pouvez continuer à contribuer pour préparer les renouvellements suivants.`;
   } else {
     accessMessage.textContent = `${account.approvedForNextAccess} fichier(s) approuvé(s) sur ${account.requiredContributions} pour prolonger les téléchargements étudiants de ${account.accessDurationHours} heures. Il en reste ${account.remainingContributions}. Un nouveau dépôt débloque immédiatement l’accès pendant ${account.accessDurationHours} heures.`;
+  }
+  loadStudentResources();
+}
+
+function renderStudentResources(resources) {
+  const statusLabels = { pending: "En attente de validation", approved: "Approuvé", rejected: "Refusé" };
+  const categoryLabels = { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" };
+  if (!resources.length) {
+    studentOwnedDocumentsList.innerHTML = '<p class="empty-state">Vous n’avez pas encore partagé de document.</p>';
+    return;
+  }
+  studentOwnedDocumentsList.innerHTML = resources.map((resource) => {
+    const metadata = [
+      resource.academicLevel,
+      resource.majorNames,
+      categoryLabels[resource.category] || resource.category,
+      resource.module,
+      statusLabels[resource.status] || resource.status,
+      resource.status === "approved"
+        ? resource.visibility === "public" ? "Visible par tous" : "Retiré du partage"
+        : "",
+    ].filter(Boolean).map(escapeHtml).join(" · ");
+    const visibilityButton = resource.status === "approved"
+      ? `<button class="button button-secondary" type="button" data-action="change-visibility" data-id="${escapeHtml(resource.id)}" data-visibility="${resource.visibility === "public" ? "private" : "public"}">${resource.visibility === "public" ? "Retirer du partage" : "Partager à nouveau"}</button>`
+      : "";
+    const correctionLink = resource.correctionDownloadUrl
+      ? `<a class="button button-secondary" href="${escapeHtml(resource.correctionDownloadUrl)}">Correction</a>`
+      : "";
+    return `<article class="student-owned-document">
+      <div class="student-owned-document-copy"><strong>${escapeHtml(resource.title)}</strong><small>${metadata}</small></div>
+      <div class="student-owned-document-actions">
+        <a class="button button-secondary" href="${escapeHtml(resource.previewUrl)}" target="_blank" rel="noopener">Voir</a>
+        <a class="button button-secondary" href="${escapeHtml(resource.downloadUrl)}">Télécharger</a>
+        ${correctionLink}${visibilityButton}
+      </div>
+    </article>`;
+  }).join("");
+}
+
+async function loadStudentResources() {
+  try {
+    const result = await apiJson("/api/student/resources");
+    renderStudentResources(result.resources);
+  } catch (error) {
+    studentOwnedDocumentsList.innerHTML = `<p class="resource-error">Impossible de charger vos documents : ${escapeHtml(error.message)}</p>`;
   }
 }
 
@@ -612,7 +667,7 @@ function updateUploadCategoryFields() {
     Correction: "Correction",
   });
   document.querySelector("#upload-exam-wrap").hidden = category !== "Exams";
-  document.querySelector("#correction-wrap").hidden = category !== "Exams";
+  updateUploadCorrectionInputs();
   uploadExamType.required = category === "Exams";
   uploadExamType.disabled = category !== "Exams";
   if (category !== "Exams") uploadExamType.value = "";
@@ -621,9 +676,19 @@ function updateUploadCategoryFields() {
 async function submitUpload(event) {
   event.preventDefault();
   const submitButton = uploadForm.querySelector("button[type='submit']");
+  const documentFiles = [...uploadFileInput.files];
   const cameraFiles = [...uploadCameraPages.files];
-  if ([...uploadFileInput.files].some(isVideoFile)) {
+  const correctionFiles = [
+    ...(uploadCorrectionFile.files[0] ? [uploadCorrectionFile.files[0]] : []),
+    ...[...uploadCorrectionBatchWrap.querySelectorAll('input[type="file"]')]
+      .flatMap((input) => [...input.files]),
+  ];
+  if (documentFiles.some(isVideoFile)) {
     uploadStatus.textContent = "Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.";
+    return;
+  }
+  if (documentFiles.length && cameraFiles.length) {
+    uploadStatus.textContent = "Choisissez des fichiers ou des photos pour créer un PDF, pas les deux en même temps.";
     return;
   }
   if (cameraFiles.length > 10) {
@@ -634,6 +699,13 @@ async function submitUpload(event) {
     uploadStatus.textContent = "Les photos combinées ne doivent pas dépasser 20 Mo.";
     return;
   }
+  const selectedFiles = cameraFiles.length ? cameraFiles : documentFiles;
+  const selectedBytes = selectedFiles.reduce((total, file) => total + file.size, 0)
+    + correctionFiles.reduce((total, file) => total + file.size, 0);
+  if (selectedBytes > MAX_BATCH_UPLOAD_BYTES) {
+    uploadStatus.textContent = "La taille totale des fichiers ne doit pas dépasser 40 Mo.";
+    return;
+  }
   if (!uploadGeneralDocument.checked && !uploadForm.querySelector('input[name="majors"]:checked')) {
     uploadStatus.textContent = "Sélectionnez au moins une filière.";
     return;
@@ -642,11 +714,14 @@ async function submitUpload(event) {
     uploadStatus.textContent = "Saisissez le nom du premier module de cette filière.";
     return;
   }
-  uploadStatus.textContent = "Téléversement du document…";
+  uploadStatus.textContent = documentFiles.length > 1
+    ? `Téléversement de ${documentFiles.length} documents…`
+    : "Téléversement du document…";
   submitButton.disabled = true;
   try {
     const formData = new FormData(uploadForm);
-    if (cameraFiles.length) formData.delete("file");
+    if (documentFiles.length > 1) formData.set("title", "");
+    if (cameraFiles.length) formData.delete("files");
     if (uploadModule.value === "__new__") formData.set("module", uploadNewModule.value.trim());
     const response = await fetch("/api/resources", { method: "POST", body: formData });
     const payload = await response.json().catch(() => ({}));
@@ -671,18 +746,45 @@ function isVideoFile(file) {
 
 function updateUploadFileRequirement() {
   uploadFileInput.required = uploadCameraPages.files.length === 0;
+  uploadTitleInput.required = uploadFileInput.files.length < 2;
+}
+
+function updateUploadCorrectionInputs() {
+  const isExam = uploadCategory.value === "Exams";
+  const batch = uploadFileInput.files.length > 1;
+  uploadCorrectionSingleWrap.hidden = !isExam || batch;
+  uploadCorrectionBatchWrap.hidden = !isExam || !batch;
+
+  if (!isExam || !batch) {
+    uploadCorrectionBatchWrap.replaceChildren();
+    return;
+  }
+
+  uploadCorrectionFile.value = "";
+  uploadCorrectionBatchWrap.innerHTML = `
+    <p>Corrections PDF facultatives, une par document d’examen :</p>
+    ${[...uploadFileInput.files].map((file, index) => `
+      <label class="upload-file-label">
+        Correction pour ${escapeHtml(file.name)}
+        <input type="file" name="correction_${index}" accept="application/pdf,.pdf">
+      </label>
+    `).join("")}
+  `;
 }
 
 uploadFileInput.addEventListener("change", () => {
-  const file = uploadFileInput.files[0];
-  if (file && isVideoFile(file)) {
+  const files = [...uploadFileInput.files];
+  if (files.some(isVideoFile)) {
     uploadFileInput.value = "";
     uploadStatus.textContent = "Les fichiers vidéo ne sont pas acceptés. Choisissez un document ou une image.";
-  } else if (file) {
+  } else if (files.length) {
     uploadCameraPages.value = "";
-    uploadStatus.textContent = "";
+    uploadStatus.textContent = files.length > 1
+      ? "Les détails académiques s’appliqueront à tous les fichiers ; chaque nom de fichier sera son titre."
+      : "";
   }
   updateUploadFileRequirement();
+  updateUploadCorrectionInputs();
 });
 
 uploadCameraPages.addEventListener("change", () => {
@@ -694,6 +796,7 @@ uploadCameraPages.addEventListener("change", () => {
     uploadStatus.textContent = "";
   }
   updateUploadFileRequirement();
+  updateUploadCorrectionInputs();
 });
 
 document.addEventListener("click", (event) => {
@@ -775,6 +878,28 @@ headerAccount.addEventListener("click", () => {
   setStudentAuthMode("register");
 });
 document.querySelector("#student-refresh-account").addEventListener("click", refreshStudentAccount);
+studentOwnedDocumentsList.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-action='change-visibility']");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const visibility = button.dataset.visibility;
+    await apiJson(`/api/student/resources/${encodeURIComponent(button.dataset.id)}/visibility`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility }),
+    });
+    showStudentAuthMessage(
+      visibility === "private"
+        ? "Le document a été retiré du partage public. Vous et l’administration pouvez toujours y accéder."
+        : "Le document est de nouveau visible par tous.",
+    );
+    await refreshStudentAccount();
+  } catch (error) {
+    button.disabled = false;
+    showStudentAuthMessage(error.message, true);
+  }
+});
 document.querySelector("#student-logout").addEventListener("click", async () => {
   try {
     await apiJson("/api/student/session", { method: "DELETE" });

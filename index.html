@@ -181,12 +181,16 @@
             <div class="student-account-status" id="student-account-view" hidden>
               <div><strong id="student-account-username"></strong><p id="student-account-email"></p><p id="student-access-message"></p></div>
               <div class="student-account-actions"><button class="button button-secondary" id="student-refresh-account" type="button">Actualiser</button><button class="button button-secondary" id="student-logout" type="button">Déconnexion</button></div>
+              <section class="student-owned-documents" aria-labelledby="student-owned-documents-title">
+                <div class="student-owned-documents-heading"><h3 id="student-owned-documents-title">Mes documents partagés</h3></div>
+                <div id="student-owned-documents-list" aria-live="polite"></div>
+              </section>
             </div>
             <p class="student-auth-status" id="student-auth-status" role="status" aria-live="polite"></p>
             <p class="student-privacy-note">Nous enregistrons les connexions et les téléchargements pour administrer le site. Le temps actif est une estimation lorsque le site est au premier plan. Ces événements sont conservés 180 jours ; les mots de passe ne sont jamais visibles par l’administration.</p>
           </section>
           <form class="upload-form" id="upload-form" hidden>
-          <label>Titre du document<input name="title" maxlength="180" required></label>
+          <label>Titre du document<input id="upload-title-input" name="title" maxlength="180" required><small id="upload-title-help">Pour un envoi groupé, le nom de chaque fichier devient son titre.</small></label>
           <label>Niveau académique<select name="academicLevel" id="upload-level" required></select></label>
           <label class="upload-general-document"><input type="checkbox" name="generalDocument" id="upload-general-document" value="1">Document général, sans filière ni module</label>
           <fieldset class="upload-major-list" id="upload-major-list">
@@ -201,9 +205,10 @@
           <label id="upload-new-module-wrap" hidden>Nouveau module<input id="upload-new-module" maxlength="120"></label>
           <label id="upload-type-wrap">Type de document<select name="documentType" id="upload-type" required><option value="">Sélectionnez d’abord une catégorie</option></select></label>
           <label id="upload-exam-wrap" hidden>Type d’examen<select name="examType" id="upload-exam-type"><option value="">Sélectionnez un type d’examen</option><option value="Normal Session">Session normale</option><option value="Rattrapage">Rattrapage</option></select></label>
-          <label class="upload-file-label">Fichier à partager<input type="file" id="upload-file-input" name="file" accept="*/*" required><small>Tous les formats sont acceptés sauf les vidéos · 20 Mo maximum.</small></label>
+          <label class="upload-file-label">Fichier(s) à partager<input type="file" id="upload-file-input" name="files" accept="*/*" multiple required><small>Sélectionnez plusieurs fichiers à la fois. Tous les formats sauf les vidéos · 20 Mo par fichier et 40 Mo au total.</small></label>
           <label class="upload-file-label">Prendre des photos pour créer les pages<input type="file" id="upload-camera-pages" name="cameraPages" accept="image/png,image/jpeg" capture="environment" multiple><small>Choisissez jusqu’à 10 photos JPG ou PNG ; elles seront assemblées en un seul document PDF.</small></label>
-          <label class="upload-file-label" id="correction-wrap" hidden>Correction PDF facultative<input type="file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé après approbation.</small></label>
+          <label class="upload-file-label" id="correction-single-wrap" hidden>Correction PDF facultative<input type="file" id="upload-correction-file" name="correction" accept="application/pdf,.pdf"><small>Disponible comme téléchargement séparé après approbation.</small></label>
+          <div class="upload-file-label" id="correction-batch-wrap" hidden></div>
           <button class="button upload-submit" type="submit">Envoyer pour vérification <span aria-hidden="true">→</span></button>
             <p class="upload-status" id="upload-status" role="status" aria-live="polite"></p>
           </form>

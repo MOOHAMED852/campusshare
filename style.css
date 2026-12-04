@@ -405,11 +405,22 @@ h1, h2, h3, p { margin-top: 0; }
 .student-auth-form button { grid-column: 1 / -1; min-height: 39px; }
 .student-auth-form#student-register-form button { grid-column: 1; }
 .student-auth-form .student-auth-link { grid-column: 1 / -1; min-height: 28px; padding: 0; color: var(--blue); border: 0; background: transparent; font-size: 11px; cursor: pointer; }
-.student-account-status { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.student-account-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 15px; }
 .student-account-status strong { color: var(--navy); font-size: 12px; overflow-wrap: anywhere; }
 .student-account-status p { margin: 6px 0 0; color: #64758a; font-size: 11px; line-height: 1.6; }
 .student-account-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .student-account-actions .button { min-height: 34px; padding: 0 11px; font-size: 10px; }
+.student-owned-documents { flex: 1 1 100%; margin-top: 15px; padding-top: 13px; border-top: 1px solid #edf0f4; }
+.student-owned-documents-heading h3 { margin: 0 0 10px; color: var(--navy); font-size: 12px; }
+.student-owned-document { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #f0f2f5; }
+.student-owned-document:first-child { border-top: 0; }
+.student-owned-document-copy { min-width: 0; }
+.student-owned-document-copy strong, .student-owned-document-copy small { display: block; overflow-wrap: anywhere; }
+.student-owned-document-copy strong { color: var(--navy); font-size: 11px; }
+.student-owned-document-copy small { margin-top: 4px; color: #8492a1; font-size: 9px; }
+.student-owned-document-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.student-owned-document-actions .button { min-height: 30px; padding: 0 9px; font-size: 9px; text-decoration: none; }
+.student-owned-documents .empty-state, .student-owned-documents .resource-error { margin: 0; font-size: 10px; }
 .student-auth-status { margin: 0; color: #285d46; font-size: 11px; line-height: 1.5; }
 .student-auth-status:not(:empty) { margin-top: 11px; padding: 8px; border-radius: 7px; background: #e9f6ef; }
 .student-auth-status[data-state="error"] { color: #8c3737; background: #fff0ef; }
@@ -523,6 +534,7 @@ h1, h2, h3, p { margin-top: 0; }
 .admin-students-table td strong, .admin-students-table td small { display: block; }
 .admin-students-table td small { margin-top: 4px; color: #8492a1; font-size: 10px; }
 .admin-students-table .button { white-space: nowrap; }
+.admin-presence.is-blocked { color: #a53d3d; font-weight: 700; }
 .admin-presence { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .admin-presence::before { width: 7px; height: 7px; border-radius: 50%; background: #9aa8b6; content: ""; }
 .admin-presence.is-online::before { background: #2f9b68; }
@@ -561,6 +573,8 @@ h1, h2, h3, p { margin-top: 0; }
   .student-auth-form { grid-template-columns: 1fr; }
   .student-auth-form button { grid-column: 1; }
   .student-account-status { align-items: flex-start; flex-direction: column; }
+  .student-owned-document { align-items: flex-start; flex-direction: column; }
+  .student-owned-document-actions { justify-content: flex-start; }
   #admin-login { align-items: stretch; flex-direction: column; }
   .admin-management-grid { grid-template-columns: 1fr; gap: 0; }
   .admin-resource-upload-form { grid-template-columns: 1fr; }
