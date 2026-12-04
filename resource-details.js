@@ -103,6 +103,10 @@ async function loadResource() {
     setMetadata("#detail-year", resource.academicYear);
     setMetadata("#detail-semester", resource.semester);
     setMetadata("#detail-module", resource.module);
+    if (resource.submitterName) {
+      setMetadata("#detail-publisher", resource.submitterName);
+      document.querySelector("#detail-publisher-row").hidden = false;
+    }
     const documentTypeLabels = { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction", Other: "Autre" };
     setMetadata("#detail-document-type", documentTypeLabels[resource.documentType] || resource.documentType);
     setMetadata("#detail-exam-type", resource.examType === "Normal Session" ? "Session normale" : resource.examType === "Rattrapage" ? "Rattrapage" : resource.examType);
@@ -120,8 +124,9 @@ async function loadResource() {
     if (resource.previewType === "pdf" && previewUrl) {
       const frame = document.createElement("iframe");
       frame.className = "resource-preview-frame";
-      frame.src = `${previewUrl}#page=1&toolbar=0&navpanes=0&scrollbar=0`;
+      frame.src = `${previewUrl}#page=1&view=FitH&toolbar=0&navpanes=0`;
       frame.title = `Aperçu de ${resource.title || "document"}`;
+      frame.setAttribute("scrolling", "auto");
       preview.append(frame);
     } else if (resource.previewType === "image" && previewUrl) {
       const image = document.createElement("img");

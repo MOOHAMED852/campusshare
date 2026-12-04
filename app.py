@@ -63,6 +63,7 @@ ALLOWED_PAGES = {
     "resource.html",
     "library.html",
     "admin.html",
+    "favicon.svg",
     "style.css",
     "script.js",
     "download-access.js",
@@ -220,6 +221,10 @@ def initialize_db():
                 year TEXT PRIMARY KEY,
                 active INTEGER NOT NULL DEFAULT 1
             );
+            CREATE TABLE IF NOT EXISTS site_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS students (
                 id INTEGER PRIMARY KEY,
                 username TEXT,
@@ -281,6 +286,9 @@ def initialize_db():
             CREATE INDEX IF NOT EXISTS student_access_grants_owner_expiry
                 ON student_access_grants (student_id, starts_at, expires_at);
             """
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO site_settings (key, value) VALUES ('student_sharing_enabled', '1')"
         )
         student_columns = {
             row["name"]
@@ -513,6 +521,14 @@ def has_student_download_access(student_id):
     return grant is not None
 
 
+def is_student_sharing_enabled():
+    with connect_db() as connection:
+        setting = connection.execute(
+            "SELECT value FROM site_settings WHERE key = 'student_sharing_enabled'"
+        ).fetchone()
+    return setting is None or setting["value"] == "1"
+
+
 def student_account_status(student_id):
     now = datetime.now(timezone.utc).isoformat()
     with connect_db() as connection:
@@ -548,10 +564,14 @@ def student_account_status(student_id):
             """,
             (student_id, now),
         ).fetchone()
+        sharing_setting = connection.execute(
+            "SELECT value FROM site_settings WHERE key = 'student_sharing_enabled'"
+        ).fetchone()
     return {
         "authenticated": True,
         "username": student["username"],
         "email": student["email"],
+        "studentSharingEnabled": sharing_setting is None or sharing_setting["value"] == "1",
         "approvedForNextAccess": approved_count,
         "remainingContributions": max(REQUIRED_STUDENT_CONTRIBUTIONS - approved_count, 0),
         "requiredContributions": REQUIRED_STUDENT_CONTRIBUTIONS,
@@ -735,6 +755,11 @@ def serialize_resource(row, include_status=False):
         "academicLevel": row["academic_level"],
         "major": row["major"],
         "majorNames": (row["major_names"] or row["major"]) if "major_names" in row.keys() else row["major"],
+        "submitterName": (
+            row["student_username"].strip()
+            if "student_username" in row.keys() and row["student_username"]
+            else None
+        ),
         "category": row["category"],
         "academicYear": row["academic_year"],
         "semester": row["semester"],
@@ -1395,6 +1420,11 @@ def update_owned_resource_visibility(resource_id):
         return api_error("La visibilité doit être public ou private.")
 
     with connect_db() as connection:
+        sharing_setting = connection.execute(
+            "SELECT value FROM site_settings WHERE key = 'student_sharing_enabled'"
+        ).fetchone()
+        if visibility == "public" and sharing_setting and sharing_setting["value"] != "1":
+            return api_error("Le partage de documents étudiants est temporairement désactivé par l’administration.", 403)
         resource = connection.execute(
             """
             SELECT owner_id, status, upload_group_id
@@ -1512,7 +1542,8 @@ def list_resources():
                 FROM filtered
                 GROUP BY document_key
             )
-            SELECT resources.*, grouped.major_names
+            SELECT resources.*, grouped.major_names,
+                (SELECT username FROM students WHERE students.id = resources.owner_id) AS student_username
             FROM grouped
             JOIN resources ON resources.id = grouped.id
             ORDER BY {order_by}
@@ -1550,6 +1581,8 @@ def upload_resource():
         if not student_account_status(student_id)["authenticated"]:
             session.pop("student_id", None)
             return api_error("La session étudiant est invalide. Connectez-vous de nouveau.", 401)
+        if not is_student_sharing_enabled():
+            return api_error("Le partage de documents étudiants est temporairement désactivé par l’administration.", 403)
         selected_majors = list(dict.fromkeys(
             major.strip()
             for major in request.form.getlist("majors")
@@ -1755,6 +1788,7 @@ def resource_details(resource_id):
         row = connection.execute(
             f"""
             SELECT resources.*,
+                (SELECT username FROM students WHERE students.id = resources.owner_id) AS student_username,
                 (
                     SELECT REPLACE(GROUP_CONCAT(DISTINCT related.major), ',', ', ')
                     FROM resources AS related
@@ -2244,6 +2278,30 @@ def get_admin_session():
     if require_publisher():
         return jsonify({"authenticated": True, "role": "publisher"})
     return jsonify({"authenticated": False, "role": None})
+
+
+@app.get("/api/admin/settings")
+def get_admin_settings():
+    error = require_admin_response()
+    if error:
+        return error
+    return jsonify({"studentSharingEnabled": is_student_sharing_enabled()})
+
+
+@app.put("/api/admin/settings/student-sharing")
+def set_student_sharing():
+    error = require_admin_response()
+    if error:
+        return error
+    enabled = (request.get_json(silent=True) or {}).get("enabled")
+    if not isinstance(enabled, bool):
+        return api_error("La valeur enabled doit être vraie ou fausse.")
+    with connect_db() as connection:
+        connection.execute(
+            "UPDATE site_settings SET value = ? WHERE key = 'student_sharing_enabled'",
+            ("1" if enabled else "0",),
+        )
+    return jsonify({"studentSharingEnabled": enabled})
 
 
 @app.put("/api/admin/students/<int:student_id>/publisher-role")

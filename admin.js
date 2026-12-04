@@ -10,6 +10,9 @@ const managementTools = document.querySelector("#admin-management-tools");
 const uploadSection = document.querySelector("#admin-upload-section");
 const resourcesSection = document.querySelector("#admin-resources-section");
 const studentsSection = document.querySelector("#admin-students-section");
+const sharingSettingsPanel = document.querySelector("#admin-sharing-settings");
+const sharingToggle = document.querySelector("#admin-toggle-sharing");
+const sharingDescription = document.querySelector("#admin-sharing-description");
 const errorPanel = document.querySelector("#admin-error");
 const statusMessage = document.querySelector("#admin-status");
 const adminUploadForm = document.querySelector("#admin-upload-form");
@@ -22,6 +25,7 @@ const adminUploadType = document.querySelector("#admin-upload-type");
 const adminUploadExamType = document.querySelector("#admin-upload-exam-type");
 let activeRole = null;
 let administratorStudentId = null;
+let studentSharingEnabled = true;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -280,6 +284,21 @@ async function loadStudents() {
   }
 }
 
+function renderSharingSettings() {
+  sharingToggle.textContent = studentSharingEnabled
+    ? "Suspendre le partage étudiant"
+    : "Autoriser le partage étudiant";
+  sharingDescription.textContent = studentSharingEnabled
+    ? "Les documents étudiants déjà approuvés restent visibles quand le partage est suspendu."
+    : "Le partage étudiant est suspendu. Les documents déjà approuvés restent visibles.";
+}
+
+async function loadSharingSettings() {
+  const result = await adminRequest("/api/admin/settings");
+  studentSharingEnabled = result.studentSharingEnabled;
+  renderSharingSettings();
+}
+
 async function loadStudentActivity(studentId) {
   try {
     const result = await adminRequest(`/api/admin/students/${encodeURIComponent(studentId)}/activity`);
@@ -318,6 +337,7 @@ async function unlockDashboard(role) {
   dashboard.hidden = false;
   activeRole = role;
   const isAdministrator = role === "administrator";
+  sharingSettingsPanel.hidden = !isAdministrator;
   pageTitle.textContent = isAdministrator ? "Gestion des documents" : "Dépôt des documents administratifs";
   managementTools.hidden = !isAdministrator;
   resourcesSection.hidden = !isAdministrator;
@@ -325,7 +345,7 @@ async function unlockDashboard(role) {
   uploadSection.hidden = false;
   errorPanel.hidden = true;
   if (isAdministrator) {
-    await Promise.all([loadResources(), loadStudents()]);
+    await Promise.all([loadResources(), loadStudents(), loadSharingSettings()]);
   }
 }
 
@@ -342,6 +362,25 @@ document.querySelector("#admin-logout").addEventListener("click", async () => {
 
 document.querySelector("#admin-status-filter").addEventListener("change", loadResources);
 document.querySelector("#admin-refresh-students").addEventListener("click", loadStudents);
+sharingToggle.addEventListener("click", async () => {
+  sharingToggle.disabled = true;
+  try {
+    const enabled = !studentSharingEnabled;
+    const result = await adminRequest("/api/admin/settings/student-sharing", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+    studentSharingEnabled = result.studentSharingEnabled;
+    renderSharingSettings();
+    statusMessage.textContent = studentSharingEnabled
+      ? "Le partage de documents étudiants est autorisé."
+      : "Le partage de documents étudiants est suspendu. Les documents approuvés restent visibles.";
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    sharingToggle.disabled = false;
+  }
+});
 studentsPanel.addEventListener("click", (event) => {
   const button = event.target.closest("[data-action='view-student']");
   if (button) loadStudentActivity(button.dataset.studentId);

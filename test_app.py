@@ -156,6 +156,125 @@ class MaBiblioApiTests(unittest.TestCase):
         after = self.client.get("/api/resources?studentContributions=1").get_json()
         self.assertIn(resource_id, [resource["id"] for resource in after["resources"]])
 
+    def test_admin_can_pause_student_sharing_without_hiding_existing_public_documents(self):
+        student_id = self.create_verified_student()
+        upload = self.upload_course()
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        self.assertEqual(self.client.get("/api/admin/settings").status_code, 401)
+        settings = self.admin_client.get("/api/admin/settings")
+        self.assertEqual(settings.status_code, 200)
+        self.assertTrue(settings.get_json()["studentSharingEnabled"])
+        paused = self.admin_client.put(
+            "/api/admin/settings/student-sharing",
+            json={"enabled": False},
+        )
+        self.assertEqual(paused.status_code, 200)
+        self.assertFalse(paused.get_json()["studentSharingEnabled"])
+
+        public_resources = self.client.get(
+            "/api/resources?studentContributions=1"
+        ).get_json()["resources"]
+        self.assertIn(resource_id, [resource["id"] for resource in public_resources])
+        self.assertEqual(self.upload_course().status_code, 403)
+        self.assertEqual(
+            self.client.put(
+                f"/api/student/resources/{resource_id}/visibility",
+                json={"visibility": "private"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/student/resources/{resource_id}/visibility",
+                json={"visibility": "public"},
+            ).status_code,
+            403,
+        )
+
+        enabled = self.admin_client.put(
+            "/api/admin/settings/student-sharing",
+            json={"enabled": True},
+        )
+        self.assertEqual(enabled.status_code, 200)
+        self.assertEqual(
+            self.client.put(
+                f"/api/student/resources/{resource_id}/visibility",
+                json={"visibility": "public"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.admin_client.put(
+                "/api/admin/settings/student-sharing",
+                json={"enabled": "true"},
+            ).status_code,
+            400,
+        )
+
+    def test_exam_search_without_academic_year_returns_all_years_for_major_and_semester(self):
+        self.create_verified_student()
+        first = self.upload_course(
+            filename="exam-current.pdf",
+            title="Current exam",
+            category="Exams",
+        )
+        second = self.upload_course(
+            filename="exam-previous.pdf",
+            pdf_data=self.make_pdf(width=110),
+            title="Previous exam",
+            category="Exams",
+        )
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        first_id = first.get_json()["id"]
+        second_id = second.get_json()["id"]
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "UPDATE resources SET academic_year = ? WHERE id = ?",
+                ("2024–2025", second_id),
+            )
+        self.assertEqual(self.approve(first_id).status_code, 200)
+        self.assertEqual(self.approve(second_id).status_code, 200)
+
+        result = self.client.get(
+            "/api/resources?category=Exams&major=Computer%20Science&semester=S1"
+        ).get_json()
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(
+            {resource["academicYear"] for resource in result["resources"]},
+            {"2024–2025", "2025–2026"},
+        )
+
+    def test_favicon_is_served_to_browser_requests(self):
+        response = self.client.get("/favicon.svg")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "image/svg+xml")
+        response.close()
+
+    def test_public_student_documents_show_username_without_exposing_email(self):
+        student_id = self.create_verified_student()
+        with campus_app.connect_db() as connection:
+            connection.execute(
+                "UPDATE students SET username = ? WHERE id = ?",
+                ("real_student", student_id),
+            )
+        upload = self.upload_course()
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        feed = self.client.get("/api/resources?studentContributions=1").get_json()
+        resource = next(item for item in feed["resources"] if item["id"] == resource_id)
+        self.assertEqual(resource["submitterName"], "real_student")
+        self.assertNotIn("student@example.com", str(resource))
+
+        details = self.client.get(f"/api/resources/{resource_id}").get_json()["resource"]
+        self.assertEqual(details["submitterName"], "real_student")
+
     def test_admin_can_block_and_reactivate_students_without_hiding_approved_documents(self):
         student_id = self.create_verified_student()
         upload = self.upload_course()

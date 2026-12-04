@@ -25,6 +25,8 @@ The configured administrator can grant a verified student the limited “respons
 
 Students can manage their submissions from their account panel. An approved document can be removed from public sharing or shared again; private submissions remain accessible to their owner and administrators, but do not appear in public search, browsing, or download endpoints. The administrator can block or reactivate student accounts from the student list. Blocking prevents account sign-in and authenticated actions but does not change the visibility of already-approved documents. The configured administrator account cannot be blocked.
 
+The administrator can pause student sharing from the administration dashboard. While paused, students cannot submit documents or make private approved documents public again; already-approved public documents remain visible. Public documents show the contributor's username when one is available; e-mail addresses and invented names are not shown. Exam browsing asks students to choose a semester and shows matching exams across academic years. PDF previews start on page one and can be scrolled; image previews show the complete image. The site favicon uses MaBiblio's book logo.
+
 To enable student accounts, set SMTP delivery settings before starting the server. Email verification links are required before students can sign in or contribute:
 
 ```powershell

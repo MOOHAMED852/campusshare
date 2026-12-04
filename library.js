@@ -7,7 +7,6 @@ const filters = {
   level: document.querySelector("#library-level"),
   major: document.querySelector("#library-major"),
   category: document.querySelector("#library-category"),
-  year: document.querySelector("#library-year"),
   semester: document.querySelector("#library-semester"),
   module: document.querySelector("#library-module"),
   type: document.querySelector("#library-type"),
@@ -19,7 +18,6 @@ const previous = document.querySelector("#library-prev");
 const next = document.querySelector("#library-next");
 const scrollPrevious = document.querySelector("#library-scroll-prev");
 const scrollNext = document.querySelector("#library-scroll-next");
-let academicYears = [];
 let currentPage = 0;
 let total = 0;
 let searchTerm = queryParams.get("search") || "";
@@ -59,11 +57,11 @@ function documentTypeLabel(type) {
   return labels[type] || type;
 }
 
-function resourceCover(resource) {
+function resourceCover(resource, eager = true) {
   const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
   const previewUrl = escapeHtml(resource.previewUrl || "");
   if (resource.previewType === "pdf" && previewUrl) {
-    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;toolbar=0&amp;navpanes=0&amp;scrollbar=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="lazy" tabindex="-1"></iframe><span class="file-type">${fileType}</span></div>`;
+    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;view=FitH&amp;toolbar=0&amp;navpanes=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}" scrolling="auto"></iframe><span class="file-type">${fileType}</span></div>`;
   }
   if (resource.previewType === "image" && previewUrl) {
     return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="lazy"><span class="file-type">${fileType}</span></div>`;
@@ -90,9 +88,9 @@ function resourceCard(resource, studentFeed = false) {
     ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
     : `<a class="resource-download" href="${download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
+    ${resourceCover(resource, !studentFeed)}
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
-      ${resourceCover(resource)}
-      <div class="resource-info"><div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div><h3>${title}</h3><p class="resource-academic-path">${path}</p>${resource.examType ? `<p class="resource-module">${escapeHtml(resource.examType === "Normal Session" ? "Session normale" : "Rattrapage")}</p>` : ""}</div>
+      <div class="resource-info"><div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div><h3>${title}</h3><p class="resource-academic-path">${path}</p>${resource.submitterName ? `<p class="resource-module">Publié par ${escapeHtml(resource.submitterName)}</p>` : ""}${resource.examType ? `<p class="resource-module">${escapeHtml(resource.examType === "Normal Session" ? "Session normale" : "Rattrapage")}</p>` : ""}</div>
     </a>
     <div class="resource-card-footer">
       <span class="resource-stat" aria-label="${resource.viewerCount} vues"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10s2.8-5 8-5 8 5 8 5-2.8 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2.2"/></svg>${resource.viewerCount}</span>
@@ -117,7 +115,6 @@ function selectedFilters() {
     academicLevel: filters.level.value,
     major: filters.major.value,
     category: filters.category.value,
-    academicYear: filters.year.value,
     semester: filters.semester.value,
     module: filters.module.value,
     documentType: filters.type.value,
@@ -134,12 +131,10 @@ async function updateFilterOptions() {
   const data = await apiJson(`/api/filters?${scope}`);
   const availableMajors = await apiJson(`/api/majors${selected.academicLevel ? `?level=${encodeURIComponent(selected.academicLevel)}` : ""}`);
   setOptions(filters.major, "Toutes les filières", availableMajors.majors.map((major) => major.name), selected.major);
-  setOptions(filters.year, "Toutes les années académiques", academicYears, selected.academicYear);
   setOptions(filters.semester, "Tous les semestres", data.semesters, selected.semester);
   setOptions(filters.module, "Tous les modules", data.modules, selected.module);
   setOptions(filters.type, "Tous les types de documents", data.documentTypes, selected.documentType, { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction", Other: "Autre" });
   setOptions(filters.examType, "Tous les types d’examen", data.examTypes, selected.examType, { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
-  document.querySelector("#library-year-wrap").hidden = selected.category !== "Exams";
   document.querySelector("#library-exam-wrap").hidden = selected.category !== "Exams";
   document.querySelector("#library-type-wrap").hidden = selected.category !== "TD & TP";
 }
@@ -225,12 +220,11 @@ async function initialize() {
   next.textContent = `${PAGE_SIZE} suivants`;
   setLibraryLoading(true);
   try {
-    const [levelsData, yearsData] = await Promise.all([apiJson("/api/levels"), apiJson("/api/academic-years")]);
-    academicYears = yearsData.academicYears;
+    const levelsData = await apiJson("/api/levels");
     setOptions(filters.level, "Tous les niveaux académiques", levelsData.levels || LEVELS, queryParams.get("academicLevel") || "");
     setOptions(filters.category, "Toutes les catégories", ["Exams", "Courses", "TD & TP", "Others"], queryParams.get("category") || "", { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" });
     document.querySelector("#library-search").value = searchTerm;
-    for (const [parameter, key] of [["major", "major"], ["academicYear", "year"], ["semester", "semester"], ["module", "module"], ["documentType", "type"], ["examType", "examType"]]) {
+    for (const [parameter, key] of [["major", "major"], ["semester", "semester"], ["module", "module"], ["documentType", "type"], ["examType", "examType"]]) {
       if (queryParams.has(parameter)) filters[key].dataset.initialValue = queryParams.get(parameter);
     }
     await updateFilterOptions();
@@ -263,8 +257,7 @@ Object.entries(filters).forEach(([key, select]) => {
     const downstream = {
       level: ["major", "semester", "module", "type", "examType"],
       major: ["semester", "module", "type", "examType"],
-      category: ["year", "semester", "module", "type", "examType"],
-      year: ["semester", "module", "examType"],
+      category: ["semester", "module", "type", "examType"],
       semester: ["module", "type", "examType"],
       module: ["type", "examType"],
     }[key] || [];

@@ -56,6 +56,7 @@ let academicYears = [];
 let currentWizardStep = 0;
 let uploadMajorRequest = 0;
 let uploadModuleRequest = 0;
+let studentSharingEnabled = true;
 const MAX_BATCH_UPLOAD_BYTES = 40 * 1024 * 1024;
 const VIDEO_FILE_EXTENSIONS = new Set([
   "3g2", "3gp", "asf", "avi", "flv", "m2v", "m2ts", "m4v", "mkv", "mov",
@@ -113,7 +114,10 @@ function renderStudentAccount(account) {
   const authenticated = Boolean(account.authenticated);
   studentAuthView.hidden = authenticated;
   studentAccountView.hidden = !authenticated;
-  uploadForm.hidden = !authenticated;
+  studentSharingEnabled = account.studentSharingEnabled !== false;
+  uploadForm.hidden = !authenticated || !studentSharingEnabled;
+  const sharingNotice = document.querySelector("#student-sharing-notice");
+  sharingNotice.hidden = !authenticated || studentSharingEnabled;
   headerAccount.textContent = authenticated ? "Mon compte" : "Inscription / Connexion";
   if (!authenticated) {
     studentOwnedDocumentsList.replaceChildren();
@@ -124,7 +128,9 @@ function renderStudentAccount(account) {
   document.querySelector("#student-account-username").textContent = account.username || "Étudiant";
   document.querySelector("#student-account-email").textContent = account.email;
   const accessMessage = document.querySelector("#student-access-message");
-  if (account.canDownloadStudentContributions) {
+  if (!studentSharingEnabled) {
+    accessMessage.textContent = "Le partage de documents est temporairement désactivé par l’administration.";
+  } else if (account.canDownloadStudentContributions) {
     const expires = new Date(account.accessUntil).toLocaleString("fr-FR");
     accessMessage.textContent = `Téléchargements étudiants débloqués jusqu’au ${expires}.`;
   } else if (account.nextAccessStartsAt) {
@@ -155,7 +161,11 @@ function renderStudentResources(resources) {
         : "",
     ].filter(Boolean).map(escapeHtml).join(" · ");
     const visibilityButton = resource.status === "approved"
-      ? `<button class="button button-secondary" type="button" data-action="change-visibility" data-id="${escapeHtml(resource.id)}" data-visibility="${resource.visibility === "public" ? "private" : "public"}">${resource.visibility === "public" ? "Retirer du partage" : "Partager à nouveau"}</button>`
+      ? resource.visibility === "public"
+        ? `<button class="button button-secondary" type="button" data-action="change-visibility" data-id="${escapeHtml(resource.id)}" data-visibility="private">Retirer du partage</button>`
+        : studentSharingEnabled
+          ? `<button class="button button-secondary" type="button" data-action="change-visibility" data-id="${escapeHtml(resource.id)}" data-visibility="public">Partager à nouveau</button>`
+          : '<span>Partage suspendu par l’administration</span>'
       : "";
     const correctionLink = resource.correctionDownloadUrl
       ? `<a class="button button-secondary" href="${escapeHtml(resource.correctionDownloadUrl)}">Correction</a>`
@@ -274,7 +284,7 @@ function resourceCover(resource) {
   const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
   const previewUrl = escapeHtml(resource.previewUrl || "");
   if (resource.previewType === "pdf" && previewUrl) {
-    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;toolbar=0&amp;navpanes=0&amp;scrollbar=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="lazy" tabindex="-1"></iframe><span class="file-type">${fileType}</span></div>`;
+    return `<div class="resource-cover"><iframe class="resource-preview-frame" src="${previewUrl}#page=1&amp;view=FitH&amp;toolbar=0&amp;navpanes=0" title="Aperçu de ${escapeHtml(resource.title)}" loading="eager" scrolling="auto"></iframe><span class="file-type">${fileType}</span></div>`;
   }
   if (resource.previewType === "image" && previewUrl) {
     return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="lazy"><span class="file-type">${fileType}</span></div>`;
@@ -300,12 +310,13 @@ function documentCard(resource, studentFeed = false) {
     ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
     : `<a class="resource-download" href="${studentFeed ? escapeHtml(resource.studentDownloadUrl || download) : download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
+    ${resourceCover(resource)}
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
-      ${resourceCover(resource)}
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
         <h3>${title}</h3>
         <p class="resource-academic-path">${path}</p>
+        ${resource.submitterName ? `<p class="resource-module">Publié par ${escapeHtml(resource.submitterName)}</p>` : ""}
         ${resource.examType ? `<p class="resource-module">${escapeHtml(resource.examType === "Normal Session" ? "Session normale" : "Rattrapage")}</p>` : ""}
       </div>
     </a>
@@ -362,6 +373,17 @@ async function loadHomeDocuments() {
   const empty = document.querySelector("#empty-home-resources");
   try {
     const data = await apiJson("/api/resources?limit=10&studentContributions=1");
+    const latestPublisher = data.resources.find((resource) => resource.submitterName);
+    const publisherNote = document.querySelector("#latest-publisher-note");
+    publisherNote.hidden = !latestPublisher;
+    if (latestPublisher) {
+      document.querySelector("#latest-publisher-avatar").textContent =
+        latestPublisher.submitterName.trim().charAt(0).toUpperCase();
+      document.querySelector("#latest-publisher-name").textContent =
+        `Publié par ${latestPublisher.submitterName}`;
+      document.querySelector("#latest-publisher-document").textContent =
+        latestPublisher.title;
+    }
     track.innerHTML = data.resources.length
       ? data.resources.map((resource) => documentCard(resource, true)).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
@@ -458,7 +480,6 @@ function selectedBrowseFilters() {
     category: academicState.category,
   });
   const values = {
-    academicYear: document.querySelector("#browse-year").value,
     semester: document.querySelector("#browse-semester").value,
     module: document.querySelector("#browse-module").value,
     documentType: document.querySelector("#browse-type").value,
@@ -478,30 +499,25 @@ async function refreshBrowse() {
   const { query, values } = selectedBrowseFilters();
   try {
     const filters = await apiJson(`/api/filters?${query}`);
-    const yearSelect = document.querySelector("#browse-year");
     const semesterSelect = document.querySelector("#browse-semester");
     const moduleSelect = document.querySelector("#browse-module");
     const typeSelect = document.querySelector("#browse-type");
     const examSelect = document.querySelector("#browse-exam-type");
-    const year = setOptions(yearSelect, "Choisir une année académique", academicYears, values.academicYear);
     const semester = setOptions(semesterSelect, "Choisir un semestre", filters.semesters, values.semester);
-    const module = setOptions(moduleSelect, "Choisir un module", filters.modules, values.module);
-    const documentType = setOptions(typeSelect, "Tous les types de documents", filters.documentTypes, values.documentType, { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" });
-    const examType = setOptions(examSelect, "Choisir un type d’examen", filters.examTypes, values.examType, { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
-    document.querySelector("#year-filter-wrap").hidden = academicState.category !== "Exams";
+    setOptions(moduleSelect, "Choisir un module", filters.modules, values.module);
+    setOptions(typeSelect, "Tous les types de documents", filters.documentTypes, values.documentType, { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" });
+    setOptions(examSelect, "Choisir un type d’examen", filters.examTypes, values.examType, { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
     document.querySelector("#type-filter-wrap").hidden = academicState.category !== "TD & TP";
     document.querySelector("#exam-filter-wrap").hidden = academicState.category !== "Exams";
     document.querySelector("#browser-title").textContent = categoryLabel(academicState.category);
 
-    const requiredSelections = academicState.category === "Exams"
-      ? year && semester && module && examType
-      : true;
+    const requiredSelections = academicState.category === "Exams" ? semester : true;
     if (!requiredSelections) {
       browseResources.replaceChildren();
       document.querySelector("#browse-gallery-count").textContent = "";
       document.querySelector("#browse-view-all").href = "/library.html";
       document.querySelector("#empty-browse").textContent =
-        "Choisissez une année académique, un semestre, un module et un type d’examen pour voir les examens correspondants.";
+        "Choisissez un semestre pour voir tous les examens de cette filière.";
       document.querySelector("#empty-browse").hidden = false;
       return;
     }
@@ -531,23 +547,21 @@ async function selectCategory(category) {
   }
   academicState.category = category;
   showAcademicStep(4);
-  ["browse-year", "browse-semester", "browse-module", "browse-type", "browse-exam-type"].forEach((id) => {
+  ["browse-semester", "browse-module", "browse-type", "browse-exam-type"].forEach((id) => {
     document.querySelector(`#${id}`).value = "";
   });
   document.querySelector("#browse-breadcrumb").textContent = `${academicState.university} · ${academicState.level} · ${academicState.major} · ${categoryLabel(category)}`;
-  document.querySelector("#year-filter-wrap").hidden = category !== "Exams";
   document.querySelector("#type-filter-wrap").hidden = category !== "TD & TP";
   document.querySelector("#exam-filter-wrap").hidden = category !== "Exams";
   const { query } = selectedBrowseFilters();
   try {
     const data = await apiJson(`/api/filters?${query}`);
-    setOptions(document.querySelector("#browse-year"), "Choisir une année académique", academicYears);
     setOptions(document.querySelector("#browse-semester"), "Choisir un semestre", data.semesters);
     setOptions(document.querySelector("#browse-module"), "Choisir un module", data.modules);
     setOptions(document.querySelector("#browse-type"), "Tous les types de documents", data.documentTypes, "", { Exam: "Examen", Course: "Cours", TD: "TD", TP: "TP", Correction: "Correction" });
     setOptions(document.querySelector("#browse-exam-type"), "Choisir un type d’examen", data.examTypes, "", { "Normal Session": "Session normale", Rattrapage: "Rattrapage" });
     document.querySelector("#empty-browse").textContent = category === "Exams"
-      ? "Choisissez une année académique, un semestre, un module et un type d’examen pour voir les examens correspondants."
+      ? "Choisissez un semestre pour voir tous les examens de cette filière."
       : "Aucun document approuvé ne correspond à ces critères.";
     document.querySelector("#empty-browse").hidden = false;
     browseResources.replaceChildren();
@@ -818,7 +832,7 @@ document.querySelectorAll("[data-edit-step]").forEach((button) => {
   });
 });
 
-["browse-year", "browse-semester", "browse-module", "browse-type", "browse-exam-type"].forEach((id) => {
+["browse-semester", "browse-module", "browse-type", "browse-exam-type"].forEach((id) => {
   document.querySelector(`#${id}`).addEventListener("change", refreshBrowse);
 });
 

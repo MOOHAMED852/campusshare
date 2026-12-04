@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#123B65">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>Administration des documents — MaBiblio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -70,6 +71,11 @@
       <p class="resource-error" id="admin-error" role="alert" hidden></p>
       <section id="admin-dashboard" hidden>
         <div class="admin-toolbar"><p id="admin-status" role="status"></p><button class="button button-secondary" id="admin-logout" type="button">Quitter l’administration</button></div>
+        <section class="admin-panel" id="admin-sharing-settings" hidden>
+          <h2>Partage des documents étudiants</h2>
+          <p id="admin-sharing-description">Les documents étudiants déjà approuvés restent visibles quand le partage est suspendu.</p>
+          <button class="button button-secondary" id="admin-toggle-sharing" type="button"></button>
+        </section>
         <div class="admin-management-grid" id="admin-management-tools">
           <form class="admin-panel admin-form" id="major-form">
             <h2>Ajouter une filière</h2>

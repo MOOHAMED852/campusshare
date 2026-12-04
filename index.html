@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#123B65">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta name="description" content="Découvrez et partagez les ressources académiques approuvées par MaBiblio.">
   <title>MaBiblio — Réussir ensemble</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -69,9 +70,9 @@
           <div class="art-book book-back"><span></span><span></span><span></span></div>
           <div class="art-book book-front"><div class="book-cap">✦</div><div class="book-title">VOTRE PROCHAINE<br>GRANDE IDÉE</div><div class="book-lines"></div><div class="book-bottom"><span>NOTES DE COURS</span><span>01 — 24</span></div></div>
           <div class="floating-note note-top"><span class="note-icon">✓</span><span><strong>Partagé avec soin</strong><small>Entre étudiants</small></span></div>
-          <div class="floating-note note-bottom"><span class="note-avatar">A</span><span><strong>Alex vient de publier</strong><small>Il y a 2 min · Biologie</small></span></div>
+          <div class="floating-note note-bottom" id="latest-publisher-note" hidden><span class="note-avatar" id="latest-publisher-avatar"></span><span><strong id="latest-publisher-name"></strong><small id="latest-publisher-document"></small></span></div>
         </div>
-        <div class="hero-footnote"><span class="tiny-avatars"><i>J</i><i>M</i><i>A</i></span><span>Créé pour les étudiants, enrichi par tous</span></div>
+        <div class="hero-footnote"><span>Créé pour les étudiants, enrichi par tous</span></div>
       </div>
     </section>
 
@@ -116,7 +117,6 @@
           <div class="step-heading"><span class="step-number">05</span><h3 id="browser-title">Documents</h3></div>
           <p class="selected-path" id="browse-breadcrumb"></p>
           <div class="academic-filters browse-filters">
-            <label id="year-filter-wrap" hidden>Année académique<select id="browse-year"></select></label>
             <label id="semester-filter-wrap">Semestre<select id="browse-semester"></select></label>
             <label>Module<select id="browse-module"></select></label>
             <label id="type-filter-wrap" hidden>Type de document<select id="browse-type"></select></label>
@@ -189,6 +189,7 @@
             <p class="student-auth-status" id="student-auth-status" role="status" aria-live="polite"></p>
             <p class="student-privacy-note">Nous enregistrons les connexions et les téléchargements pour administrer le site. Le temps actif est une estimation lorsque le site est au premier plan. Ces événements sont conservés 180 jours ; les mots de passe ne sont jamais visibles par l’administration.</p>
           </section>
+          <p class="upload-status" id="student-sharing-notice" role="status" hidden>Le partage de documents est temporairement désactivé par l’administration.</p>
           <form class="upload-form" id="upload-form" hidden>
           <label>Titre du document<input id="upload-title-input" name="title" maxlength="180" required><small id="upload-title-help">Pour un envoi groupé, le nom de chaque fichier devient son titre.</small></label>
           <label>Niveau académique<select name="academicLevel" id="upload-level" required></select></label>
