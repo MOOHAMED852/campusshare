@@ -1902,7 +1902,9 @@ def send_resource_file(
             abort(404)
     if as_attachment and not student_signed_in:
         return api_error("Connectez-vous avec un compte étudiant vérifié pour télécharger un document.", 401)
-    if not owner_only and (row["owner_id"] is not None or (as_attachment and require_student_access)):
+    if not owner_only and as_attachment and (
+        row["owner_id"] is not None or require_student_access
+    ):
         if student_id is None or not student_signed_in:
             return api_error("Connectez-vous pour accéder aux documents partagés par les étudiants.", 401)
         if not has_student_download_access(student_id):

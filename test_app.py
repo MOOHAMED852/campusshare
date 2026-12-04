@@ -818,6 +818,57 @@ class MaBiblioApiTests(unittest.TestCase):
         account = self.client.get("/api/student/account").get_json()
         self.assertTrue(account["canDownloadStudentContributions"])
 
+    def test_student_contributions_can_be_previewed_without_download_access(self):
+        self.create_verified_student()
+        image_resources = []
+        for image_format, extension, expected_mime in (
+            ("PNG", "png", "image/png"),
+            ("JPEG", "jpg", "image/jpeg"),
+        ):
+            image_buffer = io.BytesIO()
+            Image.new("RGB", (4, 4), "white").save(image_buffer, format=image_format)
+            upload = self.client.post(
+                "/api/resources",
+                data={
+                    "title": f"Image {image_format}",
+                    "academicLevel": "Licence",
+                    "major": "Computer Science",
+                    "category": "Courses",
+                    "academicYear": "2025–2026",
+                    "semester": "S1",
+                    "module": "Linear Algebra",
+                    "documentType": "Course",
+                    "file": (io.BytesIO(image_buffer.getvalue()), f"diagram.{extension}"),
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(upload.status_code, 201)
+            resource_id = upload.get_json()["id"]
+            self.assertEqual(self.approve(resource_id).status_code, 200)
+            image_resources.append((resource_id, expected_mime))
+
+        pdf_upload = self.upload_course(filename="shared-notes.pdf")
+        self.assertEqual(pdf_upload.status_code, 201)
+        pdf_id = pdf_upload.get_json()["id"]
+        self.assertEqual(self.approve(pdf_id).status_code, 200)
+
+        self.create_verified_student(email="viewer@example.com")
+        for resource_id, expected_mime in image_resources:
+            preview = self.client.get(f"/api/resources/{resource_id}/preview")
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.mimetype, expected_mime)
+            preview.close()
+            self.assertEqual(
+                self.client.get(f"/api/resources/{resource_id}/download").status_code,
+                403,
+            )
+
+        thumbnail = self.client.get(f"/api/resources/{pdf_id}/thumbnail")
+        self.assertEqual(thumbnail.status_code, 200)
+        self.assertEqual(thumbnail.mimetype, "image/png")
+        thumbnail.close()
+        self.assertEqual(self.client.get(f"/api/resources/{pdf_id}/download").status_code, 403)
+
     def test_student_camera_pages_are_saved_as_one_multipage_pdf(self):
         self.create_verified_student()
         image_buffer = io.BytesIO()
