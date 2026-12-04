@@ -10,7 +10,7 @@ document.addEventListener("click", (event) => {
     if (needsSignIn) {
       title.textContent = "Inscription / Connexion nécessaire";
       message.textContent =
-        "Inscrivez-vous ou connectez-vous pour continuer. Ensuite, partagez un document pour activer les téléchargements pendant 3 jours.";
+        "Connectez-vous avec un compte étudiant vérifié pour télécharger ce document.";
       action.textContent = "Inscription / Connexion";
     } else {
       title.textContent = "Partagez un document pour télécharger";

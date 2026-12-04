@@ -13,6 +13,9 @@ const studentsSection = document.querySelector("#admin-students-section");
 const sharingSettingsPanel = document.querySelector("#admin-sharing-settings");
 const sharingToggle = document.querySelector("#admin-toggle-sharing");
 const sharingDescription = document.querySelector("#admin-sharing-description");
+const downloadSettingsPanel = document.querySelector("#admin-download-settings");
+const downloadRequirementToggle = document.querySelector("#admin-toggle-download-requirement");
+const downloadDescription = document.querySelector("#admin-download-description");
 const errorPanel = document.querySelector("#admin-error");
 const statusMessage = document.querySelector("#admin-status");
 const adminUploadForm = document.querySelector("#admin-upload-form");
@@ -26,6 +29,7 @@ const adminUploadExamType = document.querySelector("#admin-upload-exam-type");
 let activeRole = null;
 let administratorStudentId = null;
 let studentSharingEnabled = true;
+let studentDownloadSharingRequired = true;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -296,7 +300,18 @@ function renderSharingSettings() {
 async function loadSharingSettings() {
   const result = await adminRequest("/api/admin/settings");
   studentSharingEnabled = result.studentSharingEnabled;
+  studentDownloadSharingRequired = result.studentDownloadSharingRequired;
   renderSharingSettings();
+  renderDownloadSettings();
+}
+
+function renderDownloadSettings() {
+  downloadRequirementToggle.textContent = studentDownloadSharingRequired
+    ? "Autoriser les téléchargements sans contribution"
+    : "Exiger une contribution pour télécharger";
+  downloadDescription.textContent = studentDownloadSharingRequired
+    ? "Les étudiants doivent contribuer pour télécharger les documents partagés par les étudiants. Une connexion vérifiée reste nécessaire."
+    : "Les étudiants connectés et vérifiés peuvent télécharger les documents sans contribuer.";
 }
 
 async function loadStudentActivity(studentId) {
@@ -338,6 +353,7 @@ async function unlockDashboard(role) {
   activeRole = role;
   const isAdministrator = role === "administrator";
   sharingSettingsPanel.hidden = !isAdministrator;
+  downloadSettingsPanel.hidden = !isAdministrator;
   pageTitle.textContent = isAdministrator ? "Gestion des documents" : "Dépôt des documents administratifs";
   managementTools.hidden = !isAdministrator;
   resourcesSection.hidden = !isAdministrator;
@@ -379,6 +395,25 @@ sharingToggle.addEventListener("click", async () => {
     showError(error.message);
   } finally {
     sharingToggle.disabled = false;
+  }
+});
+downloadRequirementToggle.addEventListener("click", async () => {
+  downloadRequirementToggle.disabled = true;
+  try {
+    const required = !studentDownloadSharingRequired;
+    const result = await adminRequest("/api/admin/settings/download-contribution-required", {
+      method: "PUT",
+      body: JSON.stringify({ required }),
+    });
+    studentDownloadSharingRequired = result.studentDownloadSharingRequired;
+    renderDownloadSettings();
+    statusMessage.textContent = studentDownloadSharingRequired
+      ? "Une contribution est de nouveau requise pour télécharger les documents étudiants."
+      : "Les étudiants connectés et vérifiés peuvent télécharger les documents sans contribution.";
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    downloadRequirementToggle.disabled = false;
   }
 });
 studentsPanel.addEventListener("click", (event) => {

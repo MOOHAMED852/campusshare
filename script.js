@@ -128,7 +128,9 @@ function renderStudentAccount(account) {
   document.querySelector("#student-account-username").textContent = account.username || "Étudiant";
   document.querySelector("#student-account-email").textContent = account.email;
   const accessMessage = document.querySelector("#student-access-message");
-  if (!studentSharingEnabled) {
+  if (!account.studentDownloadSharingRequired) {
+    accessMessage.textContent = "L’administration autorise les téléchargements étudiants sans contribution. Une connexion vérifiée reste nécessaire.";
+  } else if (!studentSharingEnabled) {
     accessMessage.textContent = "Le partage de documents est temporairement désactivé par l’administration.";
   } else if (account.canDownloadStudentContributions) {
     const expires = new Date(account.accessUntil).toLocaleString("fr-FR");

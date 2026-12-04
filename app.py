@@ -291,6 +291,9 @@ def initialize_db():
         connection.execute(
             "INSERT OR IGNORE INTO site_settings (key, value) VALUES ('student_sharing_enabled', '1')"
         )
+        connection.execute(
+            "INSERT OR IGNORE INTO site_settings (key, value) VALUES ('student_download_sharing_required', '1')"
+        )
         student_columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(students)").fetchall()
@@ -530,6 +533,14 @@ def is_student_sharing_enabled():
     return setting is None or setting["value"] == "1"
 
 
+def is_student_download_sharing_required():
+    with connect_db() as connection:
+        setting = connection.execute(
+            "SELECT value FROM site_settings WHERE key = 'student_download_sharing_required'"
+        ).fetchone()
+    return setting is None or setting["value"] == "1"
+
+
 def student_account_status(student_id):
     now = datetime.now(timezone.utc).isoformat()
     with connect_db() as connection:
@@ -568,16 +579,25 @@ def student_account_status(student_id):
         sharing_setting = connection.execute(
             "SELECT value FROM site_settings WHERE key = 'student_sharing_enabled'"
         ).fetchone()
+        download_sharing_setting = connection.execute(
+            "SELECT value FROM site_settings WHERE key = 'student_download_sharing_required'"
+        ).fetchone()
+    student_download_sharing_required = (
+        download_sharing_setting is None or download_sharing_setting["value"] == "1"
+    )
     return {
         "authenticated": True,
         "username": student["username"],
         "email": student["email"],
         "studentSharingEnabled": sharing_setting is None or sharing_setting["value"] == "1",
+        "studentDownloadSharingRequired": student_download_sharing_required,
         "approvedForNextAccess": approved_count,
         "remainingContributions": max(REQUIRED_STUDENT_CONTRIBUTIONS - approved_count, 0),
         "requiredContributions": REQUIRED_STUDENT_CONTRIBUTIONS,
         "accessDurationHours": int(STUDENT_ACCESS_DURATION.total_seconds() // 3600),
-        "canDownloadStudentContributions": active_grant is not None,
+        "canDownloadStudentContributions": (
+            active_grant is not None or not student_download_sharing_required
+        ),
         "accessUntil": active_grant["expires_at"] if active_grant else None,
         "nextAccessStartsAt": next_grant["starts_at"] if next_grant else None,
     }
@@ -747,20 +767,26 @@ def resource_file_metadata(row):
     return file_type, file_mime
 
 
-def render_pdf_thumbnail(path):
-    thumbnail_path = path.with_name(f"{path.name}.thumbnail.png")
-    if thumbnail_path.is_file():
-        return thumbnail_path
+def render_pdf_page(path, page_number):
+    if page_number < 1:
+        return None
+    page_path = path.with_name(
+        f"{path.name}.thumbnail.png"
+        if page_number == 1
+        else f"{path.name}.page-{page_number}.png"
+    )
+    if page_path.is_file():
+        return page_path
 
     temporary_path = path.with_name(
-        f".{path.name}.{uuid.uuid4().hex}.thumbnail.png"
+        f".{path.name}.{uuid.uuid4().hex}.page.png"
     )
     try:
         document = pdfium.PdfDocument(str(path))
         try:
-            if not len(document):
+            if page_number > len(document):
                 return None
-            page = document[0]
+            page = document[page_number - 1]
             try:
                 width, height = page.get_size()
                 if width <= 0 or height <= 0:
@@ -779,13 +805,17 @@ def render_pdf_thumbnail(path):
                 page.close()
         finally:
             document.close()
-        temporary_path.replace(thumbnail_path)
-        return thumbnail_path
+        temporary_path.replace(page_path)
+        return page_path
     except pdfium.PdfiumError as error:
         app.logger.warning("PDF thumbnail rendering failed (%s)", type(error).__name__)
         return None
     finally:
         temporary_path.unlink(missing_ok=True)
+
+
+def render_pdf_thumbnail(path):
+    return render_pdf_page(path, 1)
 
 
 def serialize_resource(row, include_status=False):
@@ -810,7 +840,9 @@ def serialize_resource(row, include_status=False):
         "examType": row["exam_type"],
         "fileType": file_type,
         "previewType": preview_type,
+        "pageCount": row["page_count"] if preview_type == "pdf" else None,
         "previewUrl": f"/api/resources/{row['id']}/preview",
+        "pagesUrl": f"/api/resources/{row['id']}/pages" if preview_type == "pdf" else None,
         "thumbnailUrl": (
             f"/api/resources/{row['id']}/thumbnail"
             if preview_type == "pdf"
@@ -1442,6 +1474,11 @@ def list_owned_resources():
     for row in rows:
         resource = serialize_resource(row, include_status=True)
         resource["previewUrl"] = f"/api/student/resources/{row['id']}/preview"
+        resource["pagesUrl"] = (
+            f"/api/student/resources/{row['id']}/pages"
+            if resource["previewType"] == "pdf"
+            else None
+        )
         resource["thumbnailUrl"] = (
             f"/api/student/resources/{row['id']}/thumbnail"
             if resource["previewType"] == "pdf"
@@ -1612,8 +1649,12 @@ def list_resources():
     if student_id is not None and not student_signed_in:
         session.pop("student_id", None)
     can_download_student_resources = False
+    if not is_student_download_sharing_required():
+        can_download_student_resources = True
     if student_id is not None and student_signed_in:
-        can_download_student_resources = has_student_download_access(student_id)
+        can_download_student_resources = (
+            can_download_student_resources or has_student_download_access(student_id)
+        )
     resources = []
     for row in rows:
         resource = serialize_resource(row)
@@ -1863,8 +1904,10 @@ def resource_details(resource_id):
     if student_id is not None and not student_signed_in:
         session.pop("student_id", None)
     can_download = False
+    if not is_student_download_sharing_required():
+        can_download = True
     if student_id is not None and student_signed_in:
-        can_download = has_student_download_access(student_id)
+        can_download = can_download or has_student_download_access(student_id)
     resource["studentContribution"] = row["owner_id"] is not None
     student_contributions_feed = request.args.get("studentContributions", "").strip().lower() in ("1", "true")
     resource["downloadLocked"] = (
@@ -1883,6 +1926,7 @@ def send_resource_file(
     require_student_access=False,
     owner_only=False,
     as_thumbnail=False,
+    as_pdf_page=None,
 ):
     row = get_resource(
         resource_id,
@@ -1902,8 +1946,13 @@ def send_resource_file(
             abort(404)
     if as_attachment and not student_signed_in:
         return api_error("Connectez-vous avec un compte étudiant vérifié pour télécharger un document.", 401)
-    if not owner_only and as_attachment and (
-        row["owner_id"] is not None or require_student_access
+    if (
+        not owner_only
+        and as_attachment
+        and is_student_download_sharing_required()
+        and (
+            row["owner_id"] is not None or require_student_access
+        )
     ):
         if student_id is None or not student_signed_in:
             return api_error("Connectez-vous pour accéder aux documents partagés par les étudiants.", 401)
@@ -1919,15 +1968,21 @@ def send_resource_file(
     path = UPLOAD_DIR / relative_path
     if not path.is_file():
         abort(404)
-    if as_thumbnail:
+    if as_thumbnail or as_pdf_page is not None:
         file_type, _ = resource_file_metadata(row)
         if field != "file_path" or file_type != "PDF":
             abort(404)
-        thumbnail_path = render_pdf_thumbnail(path)
-        if thumbnail_path is None:
-            return api_error("L’aperçu de la première page de ce PDF est indisponible.", 422)
+        if as_pdf_page is not None and row["page_count"] and as_pdf_page > row["page_count"]:
+            abort(404)
+        page_path = (
+            render_pdf_page(path, as_pdf_page)
+            if as_pdf_page is not None
+            else render_pdf_thumbnail(path)
+        )
+        if page_path is None:
+            return api_error("L’aperçu de cette page PDF est indisponible.", 422)
         response = send_file(
-            thumbnail_path,
+            page_path,
             mimetype="image/png",
             as_attachment=False,
             conditional=True,
@@ -1974,6 +2029,13 @@ def thumbnail_resource(resource_id):
     )
 
 
+@app.get("/api/resources/<int:resource_id>/pages/<int:page_number>")
+def preview_resource_pdf_page(resource_id, page_number):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", False, as_pdf_page=page_number
+    )
+
+
 @app.get("/api/resources/<int:resource_id>/download")
 def download_resource(resource_id):
     return send_resource_file(resource_id, "file_path", "file_name", True)
@@ -2015,6 +2077,14 @@ def thumbnail_owned_resource(resource_id):
     return send_resource_file(
         resource_id, "file_path", "file_name", False,
         owner_only=True, as_thumbnail=True,
+    )
+
+
+@app.get("/api/student/resources/<int:resource_id>/pages/<int:page_number>")
+def preview_owned_pdf_page(resource_id, page_number):
+    return send_resource_file(
+        resource_id, "file_path", "file_name", False,
+        owner_only=True, as_pdf_page=page_number,
     )
 
 
@@ -2076,6 +2146,11 @@ def admin_list_resources():
         resource = serialize_resource(row, include_status=True)
         resource["majors"] = group_majors[row["upload_group_id"]]
         resource["previewUrl"] = f"/api/admin/resources/{row['id']}/preview"
+        resource["pagesUrl"] = (
+            f"/api/admin/resources/{row['id']}/pages"
+            if resource["previewType"] == "pdf"
+            else None
+        )
         resource["thumbnailUrl"] = (
             f"/api/admin/resources/{row['id']}/thumbnail"
             if resource["previewType"] == "pdf"
@@ -2382,7 +2457,10 @@ def get_admin_settings():
     error = require_admin_response()
     if error:
         return error
-    return jsonify({"studentSharingEnabled": is_student_sharing_enabled()})
+    return jsonify({
+        "studentSharingEnabled": is_student_sharing_enabled(),
+        "studentDownloadSharingRequired": is_student_download_sharing_required(),
+    })
 
 
 @app.put("/api/admin/settings/student-sharing")
@@ -2399,6 +2477,22 @@ def set_student_sharing():
             ("1" if enabled else "0",),
         )
     return jsonify({"studentSharingEnabled": enabled})
+
+
+@app.put("/api/admin/settings/download-contribution-required")
+def set_download_contribution_required():
+    error = require_admin_response()
+    if error:
+        return error
+    required = (request.get_json(silent=True) or {}).get("required")
+    if not isinstance(required, bool):
+        return api_error("La valeur required doit être vraie ou fausse.")
+    with connect_db() as connection:
+        connection.execute(
+            "UPDATE site_settings SET value = ? WHERE key = 'student_download_sharing_required'",
+            ("1" if required else "0",),
+        )
+    return jsonify({"studentDownloadSharingRequired": required})
 
 
 @app.put("/api/admin/students/<int:student_id>/publisher-role")
@@ -2491,7 +2585,9 @@ def destroy_admin_session():
     return jsonify({"authenticated": False})
 
 
-def send_admin_file(resource_id, field, filename_field, as_thumbnail=False):
+def send_admin_file(
+    resource_id, field, filename_field, as_thumbnail=False, as_pdf_page=None
+):
     error = require_admin_response()
     if error:
         return error
@@ -2502,14 +2598,20 @@ def send_admin_file(resource_id, field, filename_field, as_thumbnail=False):
     if not path.is_file():
         abort(404)
     file_type, file_mime = resource_file_metadata(row)
-    if as_thumbnail:
+    if as_thumbnail or as_pdf_page is not None:
         if field != "file_path" or file_type != "PDF":
             abort(404)
-        thumbnail_path = render_pdf_thumbnail(path)
-        if thumbnail_path is None:
-            return api_error("L’aperçu de la première page de ce PDF est indisponible.", 422)
+        if as_pdf_page is not None and row["page_count"] and as_pdf_page > row["page_count"]:
+            abort(404)
+        page_path = (
+            render_pdf_page(path, as_pdf_page)
+            if as_pdf_page is not None
+            else render_pdf_thumbnail(path)
+        )
+        if page_path is None:
+            return api_error("L’aperçu de cette page PDF est indisponible.", 422)
         response = send_file(
-            thumbnail_path,
+            page_path,
             mimetype="image/png",
             as_attachment=False,
             conditional=True,
@@ -2538,6 +2640,13 @@ def preview_admin_resource(resource_id):
 def thumbnail_admin_resource(resource_id):
     return send_admin_file(
         resource_id, "file_path", "file_name", as_thumbnail=True
+    )
+
+
+@app.get("/api/admin/resources/<int:resource_id>/pages/<int:page_number>")
+def preview_admin_pdf_page(resource_id, page_number):
+    return send_admin_file(
+        resource_id, "file_path", "file_name", as_pdf_page=page_number
     )
 
 
@@ -2625,6 +2734,8 @@ def unlink_upload_if_unreferenced(relative_path):
         path = UPLOAD_DIR / relative_path
         path.unlink(missing_ok=True)
         path.with_name(f"{path.name}.thumbnail.png").unlink(missing_ok=True)
+        for page_path in path.parent.glob(f"{path.name}.page-*.png"):
+            page_path.unlink(missing_ok=True)
 
 
 @app.delete("/api/admin/resources/<int:resource_id>")

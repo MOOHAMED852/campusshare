@@ -122,26 +122,42 @@ async function loadResource() {
     const requiresSignIn = Boolean(resource.requiresSignIn);
     const previewUrl = getSafeUrl(resource.previewUrl);
     if (resource.previewType === "pdf" && previewUrl) {
-      const thumbnailUrl = getSafeUrl(resource.thumbnailUrl);
-      if (thumbnailUrl) {
-        const image = document.createElement("img");
-        image.className = "resource-preview-image";
-        image.src = thumbnailUrl;
-        image.alt = `Première page de ${resource.title || "document"}`;
-        image.addEventListener("error", () => {
-          image.replaceWith(document.createTextNode("Aperçu PDF indisponible."));
-        }, { once: true });
-        preview.append(image);
+      const pagesUrl = getSafeUrl(resource.pagesUrl);
+      const pageCount = Number(resource.pageCount);
+      if (pagesUrl && Number.isSafeInteger(pageCount) && pageCount > 0) {
+        preview.classList.add("resource-pdf-reader");
+        const pages = document.createDocumentFragment();
+        for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+          const image = document.createElement("img");
+          image.className = "resource-pdf-page";
+          image.src = `${pagesUrl}/${pageNumber}`;
+          image.alt = `Page ${pageNumber} sur ${pageCount} de ${resource.title || "document"}`;
+          image.loading = pageNumber === 1 ? "eager" : "lazy";
+          image.addEventListener("error", () => {
+            const message = document.createElement("p");
+            message.className = "resource-preview-page-error";
+            message.textContent = `La page ${pageNumber} de ce PDF est indisponible.`;
+            image.replaceWith(message);
+          }, { once: true });
+          pages.append(image);
+        }
+        preview.append(pages);
+      } else {
+        const thumbnailUrl = getSafeUrl(resource.thumbnailUrl);
+        if (thumbnailUrl) {
+          const image = document.createElement("img");
+          image.className = "resource-preview-image";
+          image.src = thumbnailUrl;
+          image.alt = `Première page de ${resource.title || "document"}`;
+          image.addEventListener("error", () => {
+            image.replaceWith(document.createTextNode("Aperçu PDF indisponible."));
+          }, { once: true });
+          preview.append(image);
+        }
       }
-      const openPdf = document.createElement("a");
-      openPdf.className = "button button-primary resource-preview-open";
-      openPdf.href = previewUrl;
-      openPdf.target = "_blank";
-      openPdf.rel = "noopener";
-      openPdf.textContent = "Ouvrir et faire défiler le PDF";
-      preview.append(openPdf);
     } else if (resource.previewType === "image" && previewUrl) {
       const image = document.createElement("img");
+      image.className = "resource-detail-image";
       image.src = previewUrl;
       image.alt = `Aperçu de ${resource.title || "document"}`;
       preview.append(image);
@@ -151,12 +167,14 @@ async function loadResource() {
       cover.textContent = `${resource.fileType || "Document"} · Aperçu non disponible`;
       preview.append(cover);
     }
-    if (studentFeed || locked) {
+    if (requiresSignIn || locked) {
       const accessNote = document.querySelector("#detail-access-note");
       accessNote.hidden = false;
       accessNote.classList.add("detail-access-note-blue");
       document.querySelector("#detail-access-text").textContent =
-        "Pour télécharger, partagez un document. L’accès est ouvert pendant 3 jours après l’envoi.";
+        requiresSignIn
+          ? "Connectez-vous avec un compte étudiant vérifié pour télécharger ce document."
+          : "Pour télécharger, partagez un document afin d’activer l’accès pendant 3 jours.";
     }
 
     const downloadLink = document.querySelector("#detail-download");

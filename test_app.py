@@ -214,6 +214,72 @@ class MaBiblioApiTests(unittest.TestCase):
             400,
         )
 
+    def test_admin_can_allow_downloads_without_student_contributions(self):
+        self.create_verified_student()
+        upload = self.upload_course()
+        self.assertEqual(upload.status_code, 201)
+        resource_id = upload.get_json()["id"]
+        self.assertEqual(self.approve(resource_id).status_code, 200)
+
+        self.client.delete("/api/student/session")
+        self.create_verified_student(email="viewer@example.com")
+        account = self.client.get("/api/student/account").get_json()
+        self.assertTrue(account["studentDownloadSharingRequired"])
+        self.assertFalse(account["canDownloadStudentContributions"])
+
+        feed = self.client.get("/api/resources?studentContributions=1").get_json()
+        resource = next(item for item in feed["resources"] if item["id"] == resource_id)
+        self.assertTrue(resource["downloadLocked"])
+        self.assertEqual(
+            self.client.get(f"/api/resources/{resource_id}/student-download").status_code,
+            403,
+        )
+        self.assertEqual(
+            self.admin_client.put(
+                "/api/admin/settings/download-contribution-required",
+                json={"required": "false"},
+            ).status_code,
+            400,
+        )
+
+        enabled = self.admin_client.put(
+            "/api/admin/settings/download-contribution-required",
+            json={"required": False},
+        )
+        self.assertEqual(enabled.status_code, 200)
+        self.assertFalse(enabled.get_json()["studentDownloadSharingRequired"])
+        settings = self.admin_client.get("/api/admin/settings").get_json()
+        self.assertFalse(settings["studentDownloadSharingRequired"])
+
+        account = self.client.get("/api/student/account").get_json()
+        self.assertFalse(account["studentDownloadSharingRequired"])
+        self.assertTrue(account["canDownloadStudentContributions"])
+        feed = self.client.get("/api/resources?studentContributions=1").get_json()
+        resource = next(item for item in feed["resources"] if item["id"] == resource_id)
+        self.assertFalse(resource["downloadLocked"])
+        for endpoint in ("download", "student-download"):
+            response = self.client.get(f"/api/resources/{resource_id}/{endpoint}")
+            self.assertEqual(response.status_code, 200)
+            response.close()
+        anonymous_client = campus_app.app.test_client()
+        self.assertEqual(
+            anonymous_client.get(
+                f"/api/resources/{resource_id}/student-download"
+            ).status_code,
+            401,
+        )
+
+        disabled = self.admin_client.put(
+            "/api/admin/settings/download-contribution-required",
+            json={"required": True},
+        )
+        self.assertEqual(disabled.status_code, 200)
+        self.assertTrue(disabled.get_json()["studentDownloadSharingRequired"])
+        self.assertEqual(
+            self.client.get(f"/api/resources/{resource_id}/student-download").status_code,
+            403,
+        )
+
     def test_exam_search_without_academic_year_returns_all_years_for_major_and_semester(self):
         self.create_verified_student()
         first = self.upload_course(
@@ -297,15 +363,26 @@ class MaBiblioApiTests(unittest.TestCase):
         )
         self.assertEqual(private_thumbnail.status_code, 200)
         private_thumbnail.close()
+        private_page = self.client.get(
+            f"/api/student/resources/{resource_id}/pages/2"
+        )
+        self.assertEqual(private_page.status_code, 200)
+        private_page.close()
         anonymous_client = campus_app.app.test_client()
         self.assertEqual(
             anonymous_client.get(f"/api/resources/{resource_id}/thumbnail").status_code,
+            404,
+        )
+        self.assertEqual(
+            anonymous_client.get(f"/api/resources/{resource_id}/pages/1").status_code,
             404,
         )
         self.assertEqual(self.approve(resource_id).status_code, 200)
 
         resource = self.client.get(f"/api/resources/{resource_id}").get_json()["resource"]
         self.assertEqual(resource["thumbnailUrl"], f"/api/resources/{resource_id}/thumbnail")
+        self.assertEqual(resource["pagesUrl"], f"/api/resources/{resource_id}/pages")
+        self.assertEqual(resource["pageCount"], 2)
         thumbnail = self.client.get(resource["thumbnailUrl"])
         self.assertEqual(thumbnail.status_code, 200)
         self.assertEqual(thumbnail.mimetype, "image/png")
@@ -320,12 +397,44 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertGreater(red, blue)
         thumbnail.close()
 
+        for page_number, expect_blue in ((1, False), (2, True)):
+            page = self.client.get(
+                f"{resource['pagesUrl']}/{page_number}"
+            )
+            self.assertEqual(page.status_code, 200)
+            self.assertEqual(page.mimetype, "image/png")
+            with Image.open(io.BytesIO(page.data)) as rendered:
+                rgb_image = rendered.convert("RGB")
+                try:
+                    red, _, blue = rgb_image.getpixel(
+                        (rendered.width // 2, rendered.height // 2)
+                    )
+                finally:
+                    rgb_image.close()
+            if expect_blue:
+                self.assertGreater(blue, red)
+            else:
+                self.assertGreater(red, blue)
+            page.close()
+        self.assertEqual(
+            self.client.get(f"{resource['pagesUrl']}/3").status_code,
+            404,
+        )
+        public_page = anonymous_client.get(f"{resource['pagesUrl']}/2")
+        self.assertEqual(public_page.status_code, 200)
+        public_page.close()
+
         admin_thumbnail = self.admin_client.get(
             f"/api/admin/resources/{resource_id}/thumbnail"
         )
         self.assertEqual(admin_thumbnail.status_code, 200)
         self.assertEqual(admin_thumbnail.mimetype, "image/png")
         admin_thumbnail.close()
+        admin_page = self.admin_client.get(
+            f"/api/admin/resources/{resource_id}/pages/2"
+        )
+        self.assertEqual(admin_page.status_code, 200)
+        admin_page.close()
         pdf_data.close()
 
     def test_encrypted_pdf_thumbnail_reports_that_preview_is_unavailable(self):
