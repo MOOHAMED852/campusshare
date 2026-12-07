@@ -10,12 +10,14 @@ const managementTools = document.querySelector("#admin-management-tools");
 const uploadSection = document.querySelector("#admin-upload-section");
 const resourcesSection = document.querySelector("#admin-resources-section");
 const studentsSection = document.querySelector("#admin-students-section");
+const visitorStatsPanel = document.querySelector("#admin-visitor-stats");
 const sharingSettingsPanel = document.querySelector("#admin-sharing-settings");
 const sharingToggle = document.querySelector("#admin-toggle-sharing");
 const sharingDescription = document.querySelector("#admin-sharing-description");
 const downloadSettingsPanel = document.querySelector("#admin-download-settings");
 const downloadRequirementToggle = document.querySelector("#admin-toggle-download-requirement");
 const downloadDescription = document.querySelector("#admin-download-description");
+const visitorCount = document.querySelector("#admin-visitor-count");
 const errorPanel = document.querySelector("#admin-error");
 const statusMessage = document.querySelector("#admin-status");
 const adminUploadForm = document.querySelector("#admin-upload-form");
@@ -310,8 +312,17 @@ function renderDownloadSettings() {
     ? "Autoriser les téléchargements sans contribution"
     : "Exiger une contribution pour télécharger";
   downloadDescription.textContent = studentDownloadSharingRequired
-    ? "Les étudiants doivent contribuer pour télécharger les documents partagés par les étudiants. Une connexion vérifiée reste nécessaire."
+    ? "Le partage d’un document donne aux étudiants 3 jours d’accès à tous les téléchargements. Une connexion vérifiée reste nécessaire."
     : "Les étudiants connectés et vérifiés peuvent télécharger les documents sans contribuer.";
+}
+
+async function loadVisitorStats() {
+  try {
+    const result = await adminRequest("/api/admin/visitor-stats");
+    visitorCount.textContent = new Intl.NumberFormat("fr-FR").format(result.uniqueVisitorsToday);
+  } catch (error) {
+    showError(error.message);
+  }
 }
 
 async function loadStudentActivity(studentId) {
@@ -354,6 +365,7 @@ async function unlockDashboard(role) {
   const isAdministrator = role === "administrator";
   sharingSettingsPanel.hidden = !isAdministrator;
   downloadSettingsPanel.hidden = !isAdministrator;
+  visitorStatsPanel.hidden = !isAdministrator;
   pageTitle.textContent = isAdministrator ? "Gestion des documents" : "Dépôt des documents administratifs";
   managementTools.hidden = !isAdministrator;
   resourcesSection.hidden = !isAdministrator;
@@ -361,7 +373,7 @@ async function unlockDashboard(role) {
   uploadSection.hidden = false;
   errorPanel.hidden = true;
   if (isAdministrator) {
-    await Promise.all([loadResources(), loadStudents(), loadSharingSettings()]);
+    await Promise.all([loadResources(), loadStudents(), loadSharingSettings(), loadVisitorStats()]);
   }
 }
 

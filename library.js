@@ -221,16 +221,19 @@ async function refresh() {
 }
 
 async function initialize() {
-  document.querySelector("#library-feed-rule").hidden = !studentFeed;
+  const feedRule = document.querySelector("#library-feed-rule");
+  feedRule.hidden = true;
   document.querySelector(".library-pagination").hidden = studentFeed;
-  if (studentFeed) {
-    document.querySelector("#library-description").textContent =
-      "Tous les documents approuvés, classés par téléchargements puis consultations.";
-  }
   previous.textContent = `${PAGE_SIZE} précédents`;
   next.textContent = `${PAGE_SIZE} suivants`;
   setLibraryLoading(true);
   try {
+    if (studentFeed) {
+      const account = await apiJson("/api/student/account");
+      feedRule.hidden = account.studentDownloadSharingRequired === false;
+      document.querySelector("#library-description").textContent =
+        "Tous les documents approuvés, classés par téléchargements puis consultations.";
+    }
     const levelsData = await apiJson("/api/levels");
     setOptions(filters.level, "Tous les niveaux académiques", levelsData.levels || LEVELS, queryParams.get("academicLevel") || "");
     setOptions(filters.category, "Toutes les catégories", ["Exams", "Courses", "TD & TP", "Others"], queryParams.get("category") || "", { Exams: "Examens", Courses: "Cours", "TD & TP": "TD & TP", Others: "Autres" });

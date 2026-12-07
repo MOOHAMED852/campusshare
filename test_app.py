@@ -261,7 +261,13 @@ class MaBiblioApiTests(unittest.TestCase):
             response = self.client.get(f"/api/resources/{resource_id}/{endpoint}")
             self.assertEqual(response.status_code, 200)
             response.close()
+        self.assertFalse(
+            self.client.get("/api/student/account").get_json()["studentDownloadSharingRequired"]
+        )
         anonymous_client = campus_app.app.test_client()
+        self.assertFalse(
+            anonymous_client.get("/api/student/account").get_json()["studentDownloadSharingRequired"]
+        )
         self.assertEqual(
             anonymous_client.get(
                 f"/api/resources/{resource_id}/student-download"
@@ -278,6 +284,32 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.get(f"/api/resources/{resource_id}/student-download").status_code,
             403,
+        )
+
+    def test_admin_can_view_daily_unique_site_visitors(self):
+        self.assertEqual(
+            self.client.get("/api/admin/visitor-stats").status_code,
+            401,
+        )
+        self.assertEqual(
+            self.admin_client.get("/api/admin/visitor-stats").get_json()["uniqueVisitorsToday"],
+            0,
+        )
+
+        self.client.get("/").close()
+        self.client.get("/library.html").close()
+        self.assertEqual(
+            self.admin_client.get("/api/admin/visitor-stats").get_json()["uniqueVisitorsToday"],
+            1,
+        )
+
+        second_visitor = campus_app.app.test_client()
+        response = second_visitor.get("/")
+        self.assertIn("mabiblio_visitor=", response.headers["Set-Cookie"])
+        response.close()
+        self.assertEqual(
+            self.admin_client.get("/api/admin/visitor-stats").get_json()["uniqueVisitorsToday"],
+            2,
         )
 
     def test_exam_search_without_academic_year_returns_all_years_for_major_and_semester(self):
@@ -1692,6 +1724,44 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(
             [resource["id"] for resource in feed["resources"]],
             [published_ids[2], published_ids[1], published_ids[0]],
+        )
+
+    def test_student_documents_feed_can_prioritize_latest_exams_with_a_five_item_limit(self):
+        self.create_verified_student()
+        documents = [
+            ("Exam", "Newest exam", "2026-03-01T00:00:00+00:00"),
+            ("Course", "Newest course", "2026-04-01T00:00:00+00:00"),
+            ("Exam", "Older exam", "2026-02-01T00:00:00+00:00"),
+            ("Course", "Older course", "2026-03-15T00:00:00+00:00"),
+            ("Exam", "Oldest exam", "2026-01-01T00:00:00+00:00"),
+            ("Course", "Oldest course", "2026-02-15T00:00:00+00:00"),
+            ("Course", "Excluded course", "2026-01-15T00:00:00+00:00"),
+        ]
+        published_ids = []
+        for index, (category, title, created_at) in enumerate(documents):
+            upload = self.upload_course(
+                filename=f"priority-{index}.pdf",
+                title=title,
+                category="Exams" if category == "Exam" else "Courses",
+            )
+            self.assertEqual(upload.status_code, 201, upload.get_json())
+            resource_id = upload.get_json()["id"]
+            self.assertEqual(self.approve(resource_id).status_code, 200)
+            published_ids.append((resource_id, created_at))
+
+        with campus_app.connect_db() as connection:
+            connection.executemany(
+                "UPDATE resources SET created_at = ? WHERE id = ?",
+                [(created_at, resource_id) for resource_id, created_at in published_ids],
+            )
+
+        feed = self.client.get(
+            "/api/resources?studentContributions=1&prioritizeExams=1&limit=5"
+        ).get_json()
+        self.assertEqual(feed["total"], len(documents))
+        self.assertEqual(
+            [resource["title"] for resource in feed["resources"]],
+            ["Newest exam", "Older exam", "Oldest exam", "Newest course", "Older course"],
         )
 
     def test_repeated_student_uploads_keep_separate_submissions_and_reuse_file_storage(self):

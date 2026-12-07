@@ -13,9 +13,9 @@ document.addEventListener("click", (event) => {
         "Connectez-vous avec un compte étudiant vérifié pour télécharger ce document.";
       action.textContent = "Inscription / Connexion";
     } else {
-      title.textContent = "Partagez un document pour télécharger";
+      title.textContent = "Partagez un document pour accéder aux téléchargements";
       message.textContent =
-        "Partagez un document pour activer les téléchargements pendant 3 jours.";
+        "Le partage d’un seul document donne accès à tous les téléchargements étudiants pendant 3 jours.";
       action.textContent = "Partager un document";
     }
     downloadAccessDialog.showModal();

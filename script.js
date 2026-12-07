@@ -119,6 +119,10 @@ function renderStudentAccount(account) {
   const authenticated = Boolean(account.authenticated);
   studentAuthView.hidden = authenticated;
   studentAccountView.hidden = !authenticated;
+  if (typeof account.studentDownloadSharingRequired === "boolean") {
+    document.querySelector("#download-rule-banner").hidden =
+      !account.studentDownloadSharingRequired;
+  }
   studentSharingEnabled = account.studentSharingEnabled !== false;
   uploadForm.hidden = !authenticated || !studentSharingEnabled;
   const sharingNotice = document.querySelector("#student-sharing-notice");
@@ -142,9 +146,9 @@ function renderStudentAccount(account) {
     accessMessage.textContent = `Téléchargements étudiants débloqués jusqu’au ${expires}.`;
   } else if (account.nextAccessStartsAt) {
     const starts = new Date(account.nextAccessStartsAt).toLocaleString("fr-FR");
-    accessMessage.textContent = `Prochain accès prévu à partir du ${starts}. Vous pouvez continuer à contribuer pour préparer les renouvellements suivants.`;
+    accessMessage.textContent = `Prochain accès de 3 jours prévu à partir du ${starts}.`;
   } else {
-    accessMessage.textContent = `${account.approvedForNextAccess} fichier(s) approuvé(s) sur ${account.requiredContributions} pour prolonger les téléchargements étudiants de ${account.accessDurationHours} heures. Il en reste ${account.remainingContributions}. Un nouveau dépôt débloque immédiatement l’accès pendant ${account.accessDurationHours} heures.`;
+    accessMessage.textContent = "Partagez un document pour accéder à tous les téléchargements étudiants pendant 3 jours.";
   }
   loadStudentResources();
 }
@@ -327,8 +331,8 @@ function documentCard(resource, studentFeed = false) {
     ? `<button class="resource-download" type="button" data-download-locked aria-label="Télécharger ${title}">Télécharger</button>`
     : `<a class="resource-download" href="${studentFeed ? escapeHtml(resource.studentDownloadUrl || download) : download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
-    ${resourceCover(resource, true)}
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
+      ${resourceCover(resource, true)}
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
         <h3>${title}</h3>
@@ -389,7 +393,9 @@ async function loadHomeDocuments() {
   const track = document.querySelector("#home-resource-track");
   const empty = document.querySelector("#empty-home-resources");
   try {
-    const data = await apiJson("/api/resources?limit=10&studentContributions=1");
+    const data = await apiJson(
+      "/api/resources?limit=5&studentContributions=1&prioritizeExams=1"
+    );
     const latestPublisher = data.resources.find((resource) => resource.submitterName);
     const publisherNote = document.querySelector("#latest-publisher-note");
     publisherNote.hidden = !latestPublisher;

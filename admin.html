@@ -46,7 +46,7 @@
               <li>Les documents soumis par les étudiants restent en attente jusqu’à leur examen par l’administration. Celle-ci peut approuver, refuser ou retirer un document qui ne respecte pas ces conditions.</li>
             </ul>
             <h4>Accès et disponibilité</h4>
-            <p>Les téléchargements de documents étudiants sont soumis aux règles d’accès affichées sur le site, notamment au nombre de contributions uniques approuvées et à leur durée d’accès. Les documents publiés par l’administration peuvent suivre des règles différentes. Les ressources sont fournies à des fins pédagogiques : vérifiez leur exactitude auprès de votre établissement avant de vous y fier. MaBiblio ne garantit pas une disponibilité continue ni l’absence d’erreurs dans les documents.</p>
+            <p>Lorsque la règle est activée, le partage d’un document donne accès à tous les téléchargements étudiants pendant 3 jours. Les documents publiés par l’administration peuvent suivre des règles différentes. Les ressources sont fournies à des fins pédagogiques : vérifiez leur exactitude auprès de votre établissement avant de vous y fier. MaBiblio ne garantit pas une disponibilité continue ni l’absence d’erreurs dans les documents.</p>
             <p>L’administration peut modifier ces conditions pour refléter l’évolution du service. L’utilisation continue du site après une mise à jour vaut acceptation des conditions révisées.</p>
           </article>
           <article id="privacy-policy">
@@ -56,8 +56,8 @@
             <ul>
               <li>Compte : nom d’utilisateur, adresse e-mail, mot de passe sous forme hachée, état et date de vérification, et date de création du compte.</li>
               <li>Documents : fichiers téléversés et leurs informations descriptives, comme le titre, le niveau, la filière, le module et l’année académique.</li>
-              <li>Activité : connexions et déconnexions, téléchargements, activité récente et estimation du temps actif lorsque le site est visible.</li>
-              <li>Le site utilise un cookie de session nécessaire à la connexion. Les événements d’activité enregistrés par l’application ne contiennent pas l’adresse IP.</li>
+              <li>Activité : connexions et déconnexions, téléchargements, activité récente et estimation du temps actif lorsque le site est visible. Un identifiant aléatoire du navigateur permet aussi de compter les visiteurs uniques par jour; son empreinte et la date sont conservées au maximum 180 jours.</li>
+              <li>Le site utilise un cookie de session nécessaire à la connexion et un cookie aléatoire de comptage des visiteurs, conservé jusqu’à un an. Ces événements ne contiennent pas l’adresse IP.</li>
             </ul>
             <h4>Utilisation et accès</h4>
             <p>Ces données servent à créer et sécuriser les comptes, vérifier les adresses e-mail, afficher les ressources, appliquer les règles d’accès, modérer les documents et assurer le fonctionnement du service. Les informations de compte et d’activité ne sont accessibles qu’aux fonctions nécessaires du site et à l’administration autorisée. Les mots de passe ne sont pas accessibles en clair.</p>
@@ -80,6 +80,11 @@
           <h2>Accès aux téléchargements étudiants</h2>
           <p id="admin-download-description">Une connexion étudiante vérifiée reste nécessaire pour télécharger.</p>
           <button class="button button-secondary" id="admin-toggle-download-requirement" type="button"></button>
+        </section>
+        <section class="admin-panel" id="admin-visitor-stats">
+          <h2>Fréquentation du site</h2>
+          <p><strong id="admin-visitor-count">—</strong> visiteurs uniques aujourd’hui (UTC)</p>
+          <p>Un même navigateur est compté une seule fois par jour.</p>
         </section>
         <div class="admin-management-grid" id="admin-management-tools">
           <form class="admin-panel admin-form" id="major-form">

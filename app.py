@@ -49,6 +49,8 @@ MAX_BATCH_UPLOAD_BYTES = 40 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_BATCH_UPLOAD_BYTES + 1024 * 1024
 MAX_CAMERA_PAGES = 10
 MAX_CAMERA_IMAGE_PIXELS = 40_000_000
+VISITOR_COOKIE_NAME = "mabiblio_visitor"
+VISITOR_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
 VIDEO_EXTENSIONS = frozenset((
     ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2v", ".m2ts", ".m4v",
     ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".rmvb",
@@ -226,6 +228,13 @@ def initialize_db():
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS site_visitors (
+                visitor_hash TEXT NOT NULL,
+                visit_date TEXT NOT NULL,
+                PRIMARY KEY (visitor_hash, visit_date)
+            );
+            CREATE INDEX IF NOT EXISTS site_visitors_visit_date
+                ON site_visitors (visit_date);
             CREATE TABLE IF NOT EXISTS students (
                 id INTEGER PRIMARY KEY,
                 username TEXT,
@@ -1143,6 +1152,49 @@ def public_page(page):
     return send_from_directory(ROOT, page)
 
 
+@app.after_request
+def record_site_visitor(response):
+    is_visitor_page = (
+        request.method == "GET"
+        and (
+            request.endpoint == "home"
+            or (
+                request.endpoint == "public_page"
+                and request.view_args
+                and request.view_args.get("page") in {"index.html", "resource.html", "library.html"}
+            )
+        )
+        and response.status_code == 200
+    )
+    if not is_visitor_page:
+        return response
+
+    visitor_id = request.cookies.get(VISITOR_COOKIE_NAME, "")
+    if not re.fullmatch(r"[a-f0-9]{32}", visitor_id):
+        visitor_id = uuid.uuid4().hex
+        response.set_cookie(
+            VISITOR_COOKIE_NAME,
+            visitor_id,
+            max_age=VISITOR_COOKIE_MAX_AGE,
+            httponly=True,
+            secure=app.config["SESSION_COOKIE_SECURE"],
+            samesite="Lax",
+        )
+
+    visitor_hash = hashlib.sha256(visitor_id.encode("ascii")).hexdigest()
+    today = datetime.now(timezone.utc).date()
+    with connect_db() as connection:
+        connection.execute(
+            "DELETE FROM site_visitors WHERE visit_date < ?",
+            ((today - timedelta(days=180)).isoformat(),),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO site_visitors (visitor_hash, visit_date) VALUES (?, ?)",
+            (visitor_hash, today.isoformat()),
+        )
+    return response
+
+
 @app.get("/api/levels")
 def get_levels():
     return jsonify({"levels": list(LEVELS)})
@@ -1383,7 +1435,10 @@ def reset_student_password():
 def get_student_account():
     student_id = student_session_id()
     if student_id is None:
-        return jsonify({"authenticated": False})
+        return jsonify({
+            "authenticated": False,
+            "studentDownloadSharingRequired": is_student_download_sharing_required(),
+        })
     status = student_account_status(student_id)
     if not status["authenticated"]:
         session.pop("student_id", None)
@@ -1613,11 +1668,22 @@ def list_resources():
 
     where = " AND ".join(clauses)
     document_key = resource_group_key_sql()
-    order_by = (
-        "resources.download_count DESC, resources.viewer_count DESC, resources.created_at DESC, resources.id DESC"
-        if student_contributions_feed
-        else "resources.created_at DESC, resources.id DESC"
+    prioritize_exams = (
+        student_contributions_feed
+        and request.args.get("prioritizeExams", "").strip().lower() in ("1", "true")
     )
+    if prioritize_exams:
+        order_by = (
+            "CASE WHEN resources.category = 'Exams' OR resources.document_type = 'Exam' "
+            "THEN 0 ELSE 1 END, resources.created_at DESC, resources.id DESC"
+        )
+    elif student_contributions_feed:
+        order_by = (
+            "resources.download_count DESC, resources.viewer_count DESC, "
+            "resources.created_at DESC, resources.id DESC"
+        )
+    else:
+        order_by = "resources.created_at DESC, resources.id DESC"
     with connect_db() as connection:
         total = connection.execute(
             f"SELECT COUNT(DISTINCT {document_key}) FROM resources WHERE {where}",
@@ -1958,8 +2024,7 @@ def send_resource_file(
             return api_error("Connectez-vous pour accéder aux documents partagés par les étudiants.", 401)
         if not has_student_download_access(student_id):
             return api_error(
-                "Un accès actif est requis : soumettez un document pour obtenir 72 heures d’accès, "
-                "ou faites approuver trois contributions uniques.",
+                "Partagez un document pour accéder à tous les téléchargements étudiants pendant 3 jours.",
                 403,
             )
     relative_path = row[field]
@@ -2461,6 +2526,20 @@ def get_admin_settings():
         "studentSharingEnabled": is_student_sharing_enabled(),
         "studentDownloadSharingRequired": is_student_download_sharing_required(),
     })
+
+
+@app.get("/api/admin/visitor-stats")
+def get_admin_visitor_stats():
+    error = require_admin_response()
+    if error:
+        return error
+    today = datetime.now(timezone.utc).date().isoformat()
+    with connect_db() as connection:
+        visitors_today = connection.execute(
+            "SELECT COUNT(*) FROM site_visitors WHERE visit_date = ?",
+            (today,),
+        ).fetchone()[0]
+    return jsonify({"uniqueVisitorsToday": visitors_today})
 
 
 @app.put("/api/admin/settings/student-sharing")

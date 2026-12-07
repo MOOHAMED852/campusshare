@@ -48,7 +48,7 @@
         <div class="hero-copy">
           <div class="eyebrow hero-eyebrow"><span class="eyebrow-dot"></span> LE SAVOIR DE VOTRE CAMPUS, À PARTAGER</div>
           <h1>De bonnes notes.<br><span>Ensemble, on avance.</span></h1>
-          <p class="hero-description">Les fichiers partagés par les étudiants restent privés jusqu’à leur approbation. Chaque dépôt débloque immédiatement les téléchargements étudiants pendant 72 heures. Trois fichiers uniques approuvés prolongent l’accès de 72 heures supplémentaires.</p>
+          <p class="hero-description">Les fichiers partagés par les étudiants restent privés jusqu’à leur approbation. Si la règle est activée, le partage d’un seul document donne accès à tous les téléchargements étudiants pendant 3 jours.</p>
           <form class="search-form" id="search-form" role="search">
             <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             <label class="sr-only" for="resource-search">Rechercher des ressources ou des cours</label>
@@ -137,7 +137,7 @@
           <div><div class="eyebrow">DOCUMENTS APPROUVÉS PARTAGÉS PAR LES ÉTUDIANTS</div><h2>DOCUMENTS PARTAGÉS PAR LES ÉTUDIANTS</h2><p>Parcourez les documents partagés par les étudiants et les PDF publiés par l’administration.</p></div>
           <a class="text-button" href="/library.html?studentContributions=1">Voir tous les documents <span aria-hidden="true">→</span></a>
         </div>
-        <p class="download-rule-banner">Pour télécharger un document depuis cette liste, partagez d’abord un document. L’accès aux téléchargements est ensuite ouvert pendant 3 jours.</p>
+        <p class="download-rule-banner" id="download-rule-banner" hidden>Partagez un document pour accéder à tous les téléchargements étudiants pendant 3 jours.</p>
         <div class="carousel-heading"><span class="gallery-count" id="home-gallery-count">Documents approuvés</span></div>
         <div class="student-document-grid" id="home-resource-track" aria-label="Documents partagés par les étudiants"></div>
         <p class="empty-state" id="empty-home-resources" hidden>Aucun document approuvé n’est disponible pour le moment.</p>
@@ -224,8 +224,8 @@
     <div class="download-access-content">
       <button class="download-access-close" type="button" aria-label="Fermer">×</button>
       <div class="eyebrow">ACCÈS AUX TÉLÉCHARGEMENTS</div>
-      <h2 id="download-access-title">Partagez un document pour télécharger</h2>
-      <p id="download-access-message">Partagez un document pour télécharger pendant 3 jours.</p>
+      <h2 id="download-access-title">Partagez un document pour accéder aux téléchargements</h2>
+      <p id="download-access-message">Le partage d’un seul document donne accès à tous les téléchargements étudiants pendant 3 jours.</p>
       <a class="button button-primary" id="download-access-action" href="/#upload">Partager un document</a>
     </div>
   </dialog>
