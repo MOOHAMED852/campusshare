@@ -291,13 +291,16 @@ function documentTypeLabel(type) {
   return labels[type] || type;
 }
 
-function resourceCover(resource, eager = true) {
+function resourceCover(resource, eager = true, badge = "") {
   const fileType = escapeHtml(String(resource.fileType || "PDF").toUpperCase());
   const previewUrl = escapeHtml(resource.thumbnailUrl || resource.previewUrl || "");
+  const badgeMarkup = badge
+    ? `<span class="resource-badge resource-badge-${badge === "Nouveau" ? "new" : "popular"}">${escapeHtml(badge)}</span>`
+    : "";
   if ((resource.previewType === "pdf" || resource.previewType === "image") && previewUrl) {
-    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}"><span class="file-type">${fileType}</span></div>`;
+    return `<div class="resource-cover"><img class="resource-preview-image" src="${previewUrl}" alt="Aperçu de ${escapeHtml(resource.title)}" loading="${eager ? "eager" : "lazy"}"><span class="file-type">${fileType}</span>${badgeMarkup}</div>`;
   }
-  return `<div class="resource-cover resource-file-cover"><strong>${fileType}</strong><span>Aperçu non disponible</span></div>`;
+  return `<div class="resource-cover resource-file-cover"><strong>${fileType}</strong><span>Aperçu non disponible</span>${badgeMarkup}</div>`;
 }
 
 function handlePreviewErrors(container) {
@@ -313,7 +316,7 @@ function handlePreviewErrors(container) {
   });
 }
 
-function documentCard(resource, studentFeed = false) {
+function documentCard(resource, studentFeed = false, badge = "") {
   const title = escapeHtml(resource.title);
   const path = [resource.academicLevel, resource.majorNames || resource.major, resource.module, resource.semester, resource.academicYear]
     .filter(Boolean).map(escapeHtml).join(" · ");
@@ -332,7 +335,7 @@ function documentCard(resource, studentFeed = false) {
     : `<a class="resource-download" href="${studentFeed ? escapeHtml(resource.studentDownloadUrl || download) : download}" download aria-label="Télécharger ${title}">Télécharger</a>`;
   return `<article class="resource-card">
     <a class="resource-detail-link" href="${details}" aria-label="Détails de ${title}">
-      ${resourceCover(resource, true)}
+      ${resourceCover(resource, true, badge)}
       <div class="resource-info">
         <div class="resource-label">${escapeHtml(documentTypeLabel(resource.documentType) || categoryLabel(resource.category))}</div>
         <h3>${title}</h3>
@@ -393,10 +396,19 @@ async function loadHomeDocuments() {
   const track = document.querySelector("#home-resource-track");
   const empty = document.querySelector("#empty-home-resources");
   try {
-    const data = await apiJson(
-      "/api/resources?limit=5&studentContributions=1&prioritizeExams=1"
-    );
-    const latestPublisher = data.resources.find((resource) => resource.submitterName);
+    const [latestData, popularData] = await Promise.all([
+      apiJson("/api/resources?limit=5&studentContributions=1&prioritizeExams=1"),
+      apiJson("/api/resources?limit=8&studentContributions=1"),
+    ]);
+    const latestIds = new Set(latestData.resources.map((resource) => resource.id));
+    const popularResources = popularData.resources
+      .filter((resource) => !latestIds.has(resource.id))
+      .slice(0, 3);
+    const homeResources = [
+      ...latestData.resources.map((resource) => ({ resource, badge: "Nouveau" })),
+      ...popularResources.map((resource) => ({ resource, badge: "Populaire" })),
+    ];
+    const latestPublisher = latestData.resources.find((resource) => resource.submitterName);
     const publisherNote = document.querySelector("#latest-publisher-note");
     publisherNote.hidden = !latestPublisher;
     if (latestPublisher) {
@@ -407,15 +419,15 @@ async function loadHomeDocuments() {
       document.querySelector("#latest-publisher-document").textContent =
         latestPublisher.title;
     }
-    track.innerHTML = data.resources.length
-      ? data.resources.map((resource) => documentCard(resource, true)).join("")
+    track.innerHTML = homeResources.length
+      ? homeResources.map(({ resource, badge }) => documentCard(resource, true, badge)).join("")
       : Array.from({ length: 4 }, (_, index) => emptyDocumentCard(index + 1)).join("");
     handlePreviewErrors(track);
-    empty.textContent = data.resources.length
+    empty.textContent = homeResources.length
       ? ""
       : "Exemple d’affichage : ces emplacements seront remplacés par des documents approuvés.";
-    empty.hidden = data.resources.length > 0;
-    document.querySelector("#home-gallery-count").textContent = `${data.total} document${data.total === 1 ? "" : "s"} approuvé${data.total === 1 ? "" : "s"}`;
+    empty.hidden = homeResources.length > 0;
+    document.querySelector("#home-gallery-count").textContent = `${latestData.total} document${latestData.total === 1 ? "" : "s"} approuvé${latestData.total === 1 ? "" : "s"}`;
   } catch (error) {
     homeResourceError.textContent = `Impossible de charger les documents approuvés : ${error.message}`;
     homeResourceError.hidden = false;
