@@ -2533,13 +2533,35 @@ def get_admin_visitor_stats():
     error = require_admin_response()
     if error:
         return error
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(timezone.utc).date()
+    month_start = today.replace(day=1)
+    year_start = today.replace(month=1, day=1)
+    retention_start = today - timedelta(days=180)
+    year_data_start = max(year_start, retention_start)
     with connect_db() as connection:
-        visitors_today = connection.execute(
-            "SELECT COUNT(*) FROM site_visitors WHERE visit_date = ?",
-            (today,),
-        ).fetchone()[0]
-    return jsonify({"uniqueVisitorsToday": visitors_today})
+        stats = connection.execute(
+            """
+            SELECT
+                COUNT(DISTINCT CASE WHEN visit_date = ? THEN visitor_hash END) AS today,
+                COUNT(DISTINCT CASE WHEN visit_date BETWEEN ? AND ? THEN visitor_hash END) AS this_month,
+                COUNT(DISTINCT visitor_hash) AS this_year
+            FROM site_visitors
+            WHERE visit_date BETWEEN ? AND ?
+            """,
+            (
+                today.isoformat(),
+                month_start.isoformat(),
+                today.isoformat(),
+                year_data_start.isoformat(),
+                today.isoformat(),
+            ),
+        ).fetchone()
+    return jsonify({
+        "uniqueVisitorsToday": stats["today"],
+        "uniqueVisitorsThisMonth": stats["this_month"],
+        "uniqueVisitorsThisYear": stats["this_year"],
+        "yearToDateIsPartial": year_start < retention_start,
+    })
 
 
 @app.put("/api/admin/settings/student-sharing")

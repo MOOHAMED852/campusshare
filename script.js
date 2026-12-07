@@ -561,7 +561,7 @@ async function refreshBrowse() {
     const { query: resourceQuery } = selectedBrowseFilters();
     resourceQuery.set("limit", "8");
     const data = await apiJson(`/api/resources?${resourceQuery}`);
-    browseResources.innerHTML = data.resources.map(documentCard).join("");
+    browseResources.innerHTML = data.resources.map((resource) => documentCard(resource)).join("");
     handlePreviewErrors(browseResources);
     const browseViewport = document.querySelector("#browse-carousel");
     browseViewport.scrollLeft = 0;

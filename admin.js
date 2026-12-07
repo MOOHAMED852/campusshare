@@ -18,6 +18,9 @@ const downloadSettingsPanel = document.querySelector("#admin-download-settings")
 const downloadRequirementToggle = document.querySelector("#admin-toggle-download-requirement");
 const downloadDescription = document.querySelector("#admin-download-description");
 const visitorCount = document.querySelector("#admin-visitor-count");
+const visitorCountMonth = document.querySelector("#admin-visitor-count-month");
+const visitorCountYear = document.querySelector("#admin-visitor-count-year");
+const visitorStatsNote = document.querySelector("#admin-visitor-stats-note");
 const errorPanel = document.querySelector("#admin-error");
 const statusMessage = document.querySelector("#admin-status");
 const adminUploadForm = document.querySelector("#admin-upload-form");
@@ -319,7 +322,13 @@ function renderDownloadSettings() {
 async function loadVisitorStats() {
   try {
     const result = await adminRequest("/api/admin/visitor-stats");
-    visitorCount.textContent = new Intl.NumberFormat("fr-FR").format(result.uniqueVisitorsToday);
+    const formatCount = (value) => new Intl.NumberFormat("fr-FR").format(value);
+    visitorCount.textContent = formatCount(result.uniqueVisitorsToday);
+    visitorCountMonth.textContent = formatCount(result.uniqueVisitorsThisMonth);
+    visitorCountYear.textContent = formatCount(result.uniqueVisitorsThisYear);
+    visitorStatsNote.textContent = result.yearToDateIsPartial
+      ? "Visiteurs uniques en UTC, dédupliqués par période. Le total annuel est partiel : les données de plus de 180 jours ont expiré."
+      : "Visiteurs uniques en UTC, dédupliqués par période. Le total annuel n’est pas limité par la rétention de 180 jours.";
   } catch (error) {
     showError(error.message);
   }

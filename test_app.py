@@ -286,7 +286,7 @@ class MaBiblioApiTests(unittest.TestCase):
             403,
         )
 
-    def test_admin_can_view_daily_unique_site_visitors(self):
+    def test_admin_can_view_daily_monthly_and_yearly_unique_site_visitors(self):
         self.assertEqual(
             self.client.get("/api/admin/visitor-stats").status_code,
             401,
@@ -310,6 +310,45 @@ class MaBiblioApiTests(unittest.TestCase):
         self.assertEqual(
             self.admin_client.get("/api/admin/visitor-stats").get_json()["uniqueVisitorsToday"],
             2,
+        )
+
+        today = datetime.now(timezone.utc).date()
+        month_start = today.replace(day=1)
+        expected_monthly = 2
+        expected_yearly = 2
+        with campus_app.connect_db() as connection:
+            existing_visitor_hash = connection.execute(
+                "SELECT visitor_hash FROM site_visitors WHERE visit_date = ? LIMIT 1",
+                (today.isoformat(),),
+            ).fetchone()["visitor_hash"]
+            connection.execute(
+                "INSERT OR IGNORE INTO site_visitors (visitor_hash, visit_date) VALUES (?, ?)",
+                (existing_visitor_hash, month_start.isoformat()),
+            )
+            if month_start < today:
+                connection.execute(
+                    "INSERT INTO site_visitors (visitor_hash, visit_date) VALUES (?, ?)",
+                    ("month-only-visitor", month_start.isoformat()),
+                )
+                expected_monthly += 1
+                expected_yearly += 1
+
+            previous_month = month_start - timedelta(days=1)
+            retention_start = today - timedelta(days=180)
+            if previous_month.year == today.year and previous_month >= retention_start:
+                connection.execute(
+                    "INSERT INTO site_visitors (visitor_hash, visit_date) VALUES (?, ?)",
+                    ("year-only-visitor", previous_month.isoformat()),
+                )
+                expected_yearly += 1
+
+        stats = self.admin_client.get("/api/admin/visitor-stats").get_json()
+        self.assertEqual(stats["uniqueVisitorsToday"], 2)
+        self.assertEqual(stats["uniqueVisitorsThisMonth"], expected_monthly)
+        self.assertEqual(stats["uniqueVisitorsThisYear"], expected_yearly)
+        self.assertEqual(
+            stats["yearToDateIsPartial"],
+            today.replace(month=1, day=1) < today - timedelta(days=180),
         )
 
     def test_exam_search_without_academic_year_returns_all_years_for_major_and_semester(self):

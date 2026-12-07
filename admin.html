@@ -83,8 +83,12 @@
         </section>
         <section class="admin-panel" id="admin-visitor-stats">
           <h2>Fréquentation du site</h2>
-          <p><strong id="admin-visitor-count">—</strong> visiteurs uniques aujourd’hui (UTC)</p>
-          <p>Un même navigateur est compté une seule fois par jour.</p>
+          <div class="admin-visitor-stats-grid">
+            <article><h3>Aujourd’hui</h3><p><strong id="admin-visitor-count">—</strong> visiteurs uniques</p></article>
+            <article><h3>Ce mois-ci</h3><p><strong id="admin-visitor-count-month">—</strong> visiteurs uniques</p></article>
+            <article><h3>Cette année</h3><p><strong id="admin-visitor-count-year">—</strong> visiteurs uniques</p></article>
+          </div>
+          <p class="admin-visitor-stats-note" id="admin-visitor-stats-note">Visiteurs uniques en UTC, dédupliqués par période.</p>
         </section>
         <div class="admin-management-grid" id="admin-management-tools">
           <form class="admin-panel admin-form" id="major-form">

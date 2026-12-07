@@ -474,6 +474,12 @@ h1, h2, h3, p { margin-top: 0; }
 .admin-panel { margin: 0 0 20px; padding: 22px; border: 1px solid #e2e8ef; border-radius: 12px; background: #fff; box-shadow: 0 4px 13px rgba(18,59,101,.04); }
 .admin-panel h2 { margin: 0 0 13px; color: var(--navy); font: 700 17px var(--font-display); }
 .admin-panel > p { color: #718094; font-size: 12px; line-height: 1.6; }
+.admin-visitor-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.admin-visitor-stats-grid article { padding: 14px; border: 1px solid #e7edf2; border-radius: 10px; background: #f9fbfd; }
+.admin-visitor-stats-grid h3 { margin: 0 0 7px; color: var(--navy); font: 700 13px var(--font-display); }
+.admin-visitor-stats-grid p { margin: 0; color: #718094; font-size: 12px; }
+.admin-visitor-stats-grid strong { color: var(--navy); font-size: 19px; }
+.admin-panel > .admin-visitor-stats-note { margin-bottom: 0; }
 .admin-public-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .admin-public-grid article { min-width: 0; padding: 16px; border: 1px solid #e7edf2; border-radius: 10px; background: #f9fbfd; }
 .admin-public-grid h3 { margin: 0 0 8px; color: var(--navy); font: 700 14px var(--font-display); }
@@ -591,6 +597,7 @@ h1, h2, h3, p { margin-top: 0; }
   .student-owned-document-actions { justify-content: flex-start; }
   #admin-login { align-items: stretch; flex-direction: column; }
   .admin-management-grid { grid-template-columns: 1fr; gap: 0; }
+  .admin-visitor-stats-grid { grid-template-columns: 1fr; }
   .admin-resource-upload-form { grid-template-columns: 1fr; }
   #admin-upload-major-options { grid-template-columns: 1fr; }
   .admin-resource-upload-form h2, .admin-resource-upload-form p, .admin-resource-upload-form button, .admin-resource-upload-form .admin-upload-file { grid-column: 1; }
